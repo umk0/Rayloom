@@ -8,12 +8,20 @@ export const builtInExtensions = [
   {id:'skin',nativeId:'org.openrgb.openrgbskinplugin',title:'Оформление',description:'Настройте цвета интерфейса под своё пространство.',icon:'theme'},
 ];
 
-export function nativeExtensionState(extension,snapshot){
+export function nativeExtensionState(extension,snapshot,sensorProviderStatus=null){
   const plugin=snapshot?.plugins?.find(p=>p.id===extension.nativeId);
   const version=plugin?.version?String(plugin.version):'';
   if(snapshot?.error)return {available:false,label:'Нет связи',color:'red',detail:'Дождитесь подключения к устройствам.',version};
   if(plugin?.incompatible)return {available:false,label:'Несовместимо',color:'red',detail:'Для этой версии Rayloom нужна совместимая сборка расширения.',version};
-  if(plugin?.loaded)return {available:true,label:'Доступно',color:'green',detail:'',version};
+  if(plugin?.loaded){
+    if(extension.id==='hardware-sync'&&sensorProviderStatus==='missing'){
+      return {available:true,label:'Нужна библиотека',color:'yellow',detail:'Её можно установить в настройках расширения.',version};
+    }
+    if(extension.id==='hardware-sync'&&sensorProviderStatus==='bundled-missing'){
+      return {available:true,label:'Требуется проверка',color:'yellow',detail:'Файлы встроенной библиотеки отсутствуют.',version};
+    }
+    return {available:true,label:'Доступно',color:'green',detail:'',version};
+  }
   if(snapshot?.starting||!snapshot?.status?.pluginsReady)return {available:false,label:'Загружается',color:'gray',detail:'Расширение появится после запуска движка.',version};
   return {available:false,label:'Недоступно',color:'yellow',detail:'Расширение не загрузилось. Проверьте установку Rayloom и перезапустите приложение.',version};
 }

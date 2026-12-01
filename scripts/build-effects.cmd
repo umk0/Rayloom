@@ -2,10 +2,9 @@
 setlocal
 cd /d "%~dp0.."
 set "LUMEN_ROOT=%CD%"
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" x64
+call "%~dp0native-build-env.cmd"
 if errorlevel 1 exit /b %errorlevel%
 cd /d "%LUMEN_ROOT%"
-set "PATH=%LUMEN_ROOT%\tooling\qt\msvc2022_64\bin;%LUMEN_ROOT%\tooling\jom;%PATH%"
 node scripts\generate-effect-bindings.mjs
 if errorlevel 1 exit /b %errorlevel%
 cd /d "%LUMEN_ROOT%\plugins\effects"

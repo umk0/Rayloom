@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows.Forms;
@@ -22,7 +23,13 @@ class RayloomLauncher {
     throw new InvalidDataException("Invalid Rayloom profile path");
    if(checkOnly)return 0;
    var start=new ProcessStartInfo(electron);
-   start.Arguments=Quote(application);
+   string data=profile??Environment.GetEnvironmentVariable("RAYLOOM_USER_DATA")??Environment.GetEnvironmentVariable("LUMEN_USER_DATA");
+   if(String.IsNullOrEmpty(data))data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Rayloom");
+   Directory.CreateDirectory(data);
+   string timestamp=DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss-fff",CultureInfo.InvariantCulture);
+   string log=Path.Combine(data,"electron-"+timestamp+"-"+Process.GetCurrentProcess().Id+".log");
+   start.Arguments="--enable-logging=file --log-level=1 "+Quote(application);
+   start.EnvironmentVariables["ELECTRON_LOG_FILE"]=log;
    start.WorkingDirectory=application;
    start.UseShellExecute=false;
    start.CreateNoWindow=true;

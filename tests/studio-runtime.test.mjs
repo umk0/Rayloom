@@ -12,7 +12,7 @@ const root=path.resolve(import.meta.dirname,'..');
 class FakeCore {
  constructor({writeDelay=0}={}){
   this.device={name:'Virtual test strip',vendor:'Tests',serial:'runtime',location:'Test:virtual',ledCount:12,colors:Array(12).fill(0x654321),activeMode:2,modeCount:3,zones:[{index:0,name:'Front',ledCount:12,startIndex:0,activeMode:0}]};
-  this.writeDelay=writeDelay;this.pending=0;this.maxPending=0;this.writes=[];this.maps=[];this.effects={version:2,Effects:[]};
+  this.writeDelay=writeDelay;this.pending=0;this.maxPending=0;this.writes=[];this.uploads=[];this.maps=[];this.effects={version:2,Effects:[]};
   this.configs={hardwaresync:{measures:[]},e131receiver:{running:false},scheduler:{tasks:[]},httphook:{running:false}};
   this.extraDevices=[];
  }
@@ -20,6 +20,10 @@ class FakeCore {
   if(method==='devices.list')return structuredClone([this.device,...this.extraDevices,...(this.maps.some(m=>m.registered)?[{name:'Lumen Spatial',vendor:'OpenRGB',serial:'VISUAL_MAP_VISUAL_CONTROLLER_SERIAL',location:'Map',ledCount:16384,zones:[{index:0,ledCount:16384,startIndex:0}]}]:[])]);
   if(method==='devices.prepare'){for(const frame of args.frames){const device=[this.device,...this.extraDevices].find(d=>deviceKey(d)===deviceKey(frame.device));if(device)device.activeMode=1;}return true;}
   if(method==='devices.flush'){this.flushed=true;return true;}
+  if(method==='devices.animation.upload'){
+   const device=[this.device,...this.extraDevices].find(item=>deviceKey(item)===deviceKey(args.device));if(!device)throw Error('Device disconnected');
+   this.uploads.push(structuredClone(args));return {frames:args.frames.length,durationMs:args.delayTicks.reduce((total,tick)=>total+tick,0)*10};
+  }
   if(method==='runtime.wait'){await delay(args.ms);return true;}
   if(method==='devices.sample')return args.indices.map(i=>((i%256)<<16)|0x2255);
   if(method==='devices.frame'||method==='devices.restore'){
@@ -301,6 +305,57 @@ test('aliases and calibrated component identity survive rediscovery',()=>{
  validateLayout(layout);const rediscovered=discoverLayout([d],layout).layout;
  assert.equal(rediscovered.components[0].name,'Передние вентиляторы');assert.equal(rediscovered.components[0].calibration.channelOrder,'GRB');assert.equal(rediscovered.deviceAliases[layout.components[0].deviceKey],'Мой корпус');
 });
+test('an advertised animation writer receives a loop with nominal 60 FPS timing and no static overwrite',async()=>{
+ const f=await fixture();
+ try{
+  f.core.device.capabilities={deviceAnimation:{ledCount:12,maxFrames:255,delayQuantumMs:10,sideLightingIncluded:false}};
+  const state=await f.studio.play({effect:'wave',color:0x54d8ff,speed:4,brightness:100,fps:60,deviceAnimation:true});
+  assert(state.running);assert.equal(state.metrics.kind,'device');assert.equal(state.metrics.achievedFps,60);assert.equal(state.metrics.deviceResident,true);
+  assert.equal(f.core.uploads.length,1);const upload=f.core.uploads[0];assert.equal(upload.frames.length,120);assert.equal(upload.delayTicks.reduce((total,tick)=>total+tick,0),200);
+  assert.equal(f.studio.worker,null);assert.equal(f.core.writes.length,0,'the static per-key route must not overwrite the stored loop');
+  await f.studio.stop();assert(f.core.device.colors.every(color=>color===0));
+ }finally{await f.close();}
+});
+
+test('a static-only keyboard rejects live effects without overwriting its existing light',async()=>{
+ const f=await fixture();
+ try{
+  f.core.device.capabilities={perKeyStreaming:false};
+  const before=structuredClone(f.core.device);
+  for(const effect of ['wave','openrgb:RainbowWave','canvas:test'])await assert.rejects(f.studio.play({effect,fps:60}),/поклавишная анимация Rayloom пока не поддерживается/);
+  await assert.rejects(f.studio.play({effect:'solid',gameReactive:true}),/поклавишная анимация/);
+  assert(!f.studio.running);assert.equal(f.studio.worker,null);assert.equal(f.core.uploads.length,0);assert.equal(f.core.writes.length,0);
+  assert.deepEqual(f.core.device,before);assert.equal(f.studio.liveMetrics().achievedFps,0);
+ }finally{await f.close();}
+});
+
+test('a static-only keyboard applies a requested solid color once',async()=>{
+ const f=await fixture();
+ try{
+  f.core.device.capabilities={perKeyStreaming:false};
+  const state=await f.studio.play({effect:'solid',color:0x54d8ff,brightness:100,fps:60});
+  assert(state.running);assert.equal(state.metrics.kind,'static');assert.equal(f.core.writes.length,1);
+  await delay(80);assert.equal(f.core.writes.length,1);assert(f.core.device.colors.every(color=>color===0x54d8ff));assert.equal(f.core.uploads.length,0);
+ }finally{await f.close();}
+});
+
+test('mixed scenes keep streaming other devices and reject stale HE108 GIF capability',async()=>{
+ const f=await fixture();
+ try{
+  const keyboard={...structuredClone(f.core.device),vendor:'EPOMAKER',name:'EPOMAKER HE108',serial:'RAYLOOM:EPOMAKER-HE108',capabilities:{deviceAnimation:{ledCount:12,maxFrames:255,delayQuantumMs:10}}};
+  f.core.extraDevices.push(keyboard);
+  const missing={...structuredClone(f.core.device),serial:'offline',name:'Missing device'};
+  await f.studio.saveLayout(discoverLayout([f.core.device,keyboard,missing]).layout);
+  const before=structuredClone(keyboard);
+  const state=await f.studio.play({effect:'wave',fps:60,deviceAnimation:true});
+  await delay(80);
+  assert(state.running);assert.match(state.warnings[0],/HE108.*поклавишная анимация/);
+  assert.equal(f.core.uploads.length,0);assert(f.core.writes.length>1);
+  assert(f.core.writes.every(batch=>batch.every(frame=>deviceKey(frame.device)===deviceKey(f.core.device))));
+  assert.deepEqual(keyboard,before);
+ }finally{await f.close();}
+});
+
 test('worker renderer paces output, reports measured FPS, and rejects invalid edit without stopping',async()=>{
  const f=await fixture();
  try{
@@ -319,11 +374,23 @@ test('canvas frames are bounded, session scoped, ordered, and calibrated after s
  const f=await fixture();f.layout.components[0].calibration={channelOrder:'GRB',brightness:100};await f.studio.saveLayout(f.layout);
  try{
   const state=await f.studio.play({effect:'canvas:test',brightness:100,fps:60});
+  const workerCall=f.studio.workerCall.bind(f.studio);
+  const transferred=[];
+  f.studio.workerCall=(message,transfer)=>{
+   if(message.frame)transferred.push(transfer?.[0]===message.frame.rgba.buffer);
+   return workerCall(message,transfer);
+  };
   assert.equal(f.studio.submitCanvasFrame({session:'stale',width:1,height:1,rgba:[255,0,0,255]}).accepted,false);
   assert.throws(()=>f.studio.submitCanvasFrame({session:state.canvasSession,width:129,height:1,rgba:[]}),/128/);
-  assert(f.studio.submitCanvasFrame({session:state.canvasSession,sequence:2,width:1,height:1,rgba:[255,0,0,255]}).accepted);
+  assert.throws(()=>f.studio.submitCanvasFrame({session:state.canvasSession,width:1,height:1,rgba:[256,0,0,255]}),/0…255/);
+  const rgba=new Uint8Array([255,0,0,255]);
+  assert(f.studio.submitCanvasFrame({session:state.canvasSession,sequence:2,width:1,height:1,rgba}).accepted);
+  rgba.fill(0);
   assert.equal(f.studio.submitCanvasFrame({session:state.canvasSession,sequence:1,width:1,height:1,rgba:[0,0,255,255]}).accepted,false);
-  await delay(70);assert(f.core.device.colors.every(c=>c===0x00ff00));
+  for(let i=0;i<20&&f.studio.metrics.frames<2;i++)await delay(20);
+  assert(f.studio.metrics.frames>=2);
+  assert.deepEqual(transferred,[true]);
+  assert(f.core.device.colors.every(c=>c===0x00ff00));
   await f.studio.play({effect:'solid',color:0x123456});assert.equal(f.studio.submitCanvasFrame({session:state.canvasSession,width:1,height:1,rgba:[255,0,0,255]}).accepted,false);
  }finally{await f.close();}
 });

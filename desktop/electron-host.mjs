@@ -7,6 +7,7 @@ export function electronHostExecutable(root,{platform=process.platform,exists=fs
  const name=platform==='win32'?'electron.exe':'electron';
  const candidates=[
   path.join(root,'node_modules','electron','dist',name),
+  path.join(root,'electron',name),
   path.join(root,'..','electron',name)
  ];
  const found=candidates.find(exists);

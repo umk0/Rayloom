@@ -8,6 +8,9 @@ param(
     [string]$UserSid = '',
     [string]$RequestPath = '',
     [string]$ResultPath = '',
+    [string]$SourceRoot = '',
+    [string]$ReleaseHash = '',
+    [scriptblock]$ProtectionScript,
     [switch]$NoStart,
     [switch]$Restart,
     [switch]$CheckOnly
@@ -15,7 +18,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
-$lumenRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$lumenRoot = if($SourceRoot) { [IO.Path]::GetFullPath($SourceRoot) } else { Split-Path -Parent $PSScriptRoot }
+if ($ProtectionScript) { . $ProtectionScript }
+else { . (Join-Path $PSScriptRoot 'protected-runtime.ps1') }
 $lumenIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $lumenResultPathValidated = $false
 if (-not $UserSid) { $UserSid = $lumenIdentity.User.Value }
@@ -23,12 +28,6 @@ if (-not $UserSid) { $UserSid = $lumenIdentity.User.Value }
 function ConvertTo-LumenArgument([string]$Value) {
     # The accepted local paths contain no quotes and cannot end in a root slash.
     return '"' + $Value + '"'
-}
-function Get-LumenTaskName([string]$Sid, [string]$Directory, [string]$Prefix = 'Rayloom') {
-    $lumenHasher = [Security.Cryptography.SHA256]::Create()
-    try { $lumenDigest = $lumenHasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($Sid + '|' + $Directory.ToLowerInvariant())) }
-    finally { $lumenHasher.Dispose() }
-    return $Prefix + '-Agent-' + ([BitConverter]::ToString($lumenDigest).Replace('-','').Substring(0,24).ToLowerInvariant())
 }
 function Assert-LumenRequest {
     if (-not $RequestPath) { return }
@@ -68,18 +67,19 @@ try {
     if ($DataDir -notmatch '^[A-Za-z]:[\\/]' -or $DataDir.IndexOf('"') -ge 0) { throw 'DataDir должен быть абсолютным локальным путём Windows.' }
     $DataDir = [IO.Path]::GetFullPath($DataDir).TrimEnd('\','/')
     if ($DataDir.Length -lt 4) { throw 'Корень диска нельзя использовать как каталог данных.' }
-    $lumenTaskName = Get-LumenTaskName $UserSid $DataDir
-    $lumenLegacyTaskName = Get-LumenTaskName $UserSid $DataDir 'LumenRGB'
-    $lumenLauncher = Join-Path $lumenRoot 'runtime/Rayloom-Agent.exe'
+    $lumenTaskName = Get-RayloomTaskName $UserSid $DataDir
+    $lumenLegacyTaskName = Get-RayloomTaskName $UserSid $DataDir 'LumenRGB'
     $lumenLegacyLauncher = Join-Path $lumenRoot 'runtime/LumenRGB-Agent.exe'
-    $lumenNode = Join-Path $lumenRoot 'runtime/node/node.exe'
-    $lumenAgent = Join-Path $lumenRoot 'desktop/runtime-agent.mjs'
-    $lumenStopHelper = Join-Path $PSScriptRoot 'stop-background-runtime.mjs'
-    if ($Restart -and -not (Test-Path -LiteralPath $lumenStopHelper -PathType Leaf)) { throw 'Не найден помощник штатного перезапуска агента.' }
+    $lumenRelease = $null
+    $lumenActionPlan = $null
+    $lumenLauncher = $null
     if ($Operation -ne 'Remove') {
-        foreach ($lumenFile in @($lumenLauncher,$lumenNode,$lumenAgent)) {
-            if (-not (Test-Path -LiteralPath $lumenFile -PathType Leaf)) { throw ('Не найден локальный файл: ' + $lumenFile + '. Выполните scripts/build-launcher.ps1.') }
-        }
+        $lumenPackage = Get-RayloomPackageRoot $lumenRoot
+        $lumenRelease = Read-RayloomRelease $lumenPackage $ReleaseHash
+        $lumenProtected = Get-RayloomProtectedPackage $lumenTaskName $lumenRelease.Digest
+        $lumenProtectedApp = Join-Path $lumenProtected 'app'
+        $lumenLauncher = Join-Path $lumenProtectedApp 'runtime/Rayloom-Agent.exe'
+        $lumenActionPlan = Get-RayloomProtectedTaskAction $lumenProtected (Join-Path $lumenPackage 'release.json') $DataDir
     }
     if ($ResultPath -or $RequestPath) {
         $lumenRequestDirectory = [IO.Path]::GetFullPath((Join-Path $DataDir 'launch-requests')) + [IO.Path]::DirectorySeparatorChar
@@ -95,7 +95,7 @@ try {
     $lumenDescription = 'Rayloom background agent; user=' + $UserSid + '; data=' + $lumenTaskName
     $lumenLegacyDescription = 'LumenRGB background agent; user=' + $UserSid + '; data=' + $lumenLegacyTaskName
     if ($CheckOnly) {
-        Write-LumenResult ([ordered]@{ok=$true;checkOnly=$true;operation=$Operation;restart=[bool]$Restart;taskName=$lumenTaskName;legacyTaskName=$lumenLegacyTaskName;userSid=$UserSid;dataDir=$DataDir;executable=$lumenLauncher;arguments=$lumenArguments;trigger=$(if($Operation -eq 'Register'){'AtLogOn'}else{$null});runLevel='Highest';writesPerformed=$false})
+        Write-LumenResult ([ordered]@{ok=$true;checkOnly=$true;operation=$Operation;restart=[bool]$Restart;taskName=$lumenTaskName;legacyTaskName=$lumenLegacyTaskName;userSid=$UserSid;dataDir=$DataDir;executable=$(if($Operation -eq 'Register'){$lumenActionPlan.Execute}else{$lumenLauncher});arguments=$(if($Operation -eq 'Register'){$lumenActionPlan.Arguments}else{$lumenArguments});protectedLauncher=$lumenLauncher;releaseHash=$(if($lumenRelease){$lumenRelease.Digest});trigger=$(if($Operation -eq 'Register'){'AtLogOn'}else{$null});runLevel='Highest';writesPerformed=$false})
         return
     }
     if (-not (New-Object Security.Principal.WindowsPrincipal($lumenIdentity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -103,18 +103,27 @@ try {
     }
     Assert-LumenRequest
     if (-not (Test-Path -LiteralPath $DataDir -PathType Container)) { [IO.Directory]::CreateDirectory($DataDir) | Out-Null }
+    Set-RayloomProtectedEnvironment
+    if ($lumenRelease) {
+        $null = Publish-RayloomProtectedPackage $lumenPackage $lumenRelease $lumenTaskName
+        Sync-RayloomProtectedSensorProvider $lumenPackage $lumenProtected
+        Assert-LumenRequest
+    }
 
     if ($Operation -eq 'StartOnce') {
         if ($Mode) { $lumenArguments += ' --mode ' + $Mode }
         Assert-LumenRequest
         if ($Restart) {
+            $lumenStopHelper = Join-Path $lumenProtectedApp 'scripts/stop-background-runtime.mjs'
+            $lumenNode = Join-Path $lumenProtectedApp 'runtime/node/node.exe'
             $lumenStopArguments = (ConvertTo-LumenArgument $lumenStopHelper) + ' --data ' + (ConvertTo-LumenArgument $DataDir)
-            $lumenStopProcess = Start-Process -FilePath $lumenNode -ArgumentList $lumenStopArguments -WorkingDirectory $lumenRoot -WindowStyle Hidden -PassThru
+            $lumenStopProcess = Start-Process -FilePath $lumenNode -ArgumentList $lumenStopArguments -WorkingDirectory $lumenProtectedApp -WindowStyle Hidden -PassThru
             if (-not $lumenStopProcess.WaitForExit(35000)) { throw 'Помощник штатного завершения не ответил. Принудительное завершение и новый запуск не выполнялись.' }
             if ($lumenStopProcess.ExitCode -ne 0) { throw 'Не удалось штатно завершить старый агент. Новый агент не запущен; проверьте artifacts/elevated-discovery-before-restart.json.' }
             Assert-LumenRequest
         }
-        $lumenBootstrap = Start-Process -FilePath $lumenLauncher -ArgumentList $lumenArguments -WorkingDirectory $lumenRoot -WindowStyle Hidden -PassThru
+        $env:RAYLOOM_PROTECTED_RUNTIME = '1'
+        $lumenBootstrap = Start-Process -FilePath $lumenLauncher -ArgumentList $lumenArguments -WorkingDirectory $lumenProtectedApp -WindowStyle Hidden -PassThru
         if (-not $lumenBootstrap.WaitForExit(15000)) { throw 'Фоновый запуск не завершился за 15 секунд; проверьте состояние агента.' }
         if ($lumenBootstrap.ExitCode -ne 0) { throw ('Не удалось запустить агент, код ' + $lumenBootstrap.ExitCode + '. Подробности в launcher.log.') }
         Write-LumenResult ([ordered]@{ok=$true;cancelled=$false;operation=$Operation;restart=[bool]$Restart;taskName=$lumenTaskName;launched=$true;startupChanged=$false})
@@ -140,15 +149,21 @@ try {
         foreach ($lumenProperty in $lumenOldSettings.PSObject.Properties) { $lumenSettings[$lumenProperty.Name] = $lumenProperty.Value }
     }
     $lumenRegistryPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    $lumenLegacyRun = $null
     $lumenRunProperties = Get-ItemProperty -LiteralPath $lumenRegistryPath -ErrorAction SilentlyContinue
-    if ($lumenRunProperties -and $lumenRunProperties.PSObject.Properties['LumenRGB']) { $lumenLegacyRun = $lumenRunProperties.LumenRGB }
-    $lumenOwnLegacyRun = $lumenLegacyRun -eq ('"' + $lumenLegacyLauncher + '" --data "' + $DataDir + '"')
-    $lumenTaskChanged=$false;$lumenSettingsChanged=$false;$lumenLegacyChanged=$false;$lumenLegacyTaskChanged=$false
+    $lumenOwnedRun = @{}
+    foreach ($name in @('Rayloom','LumenRGB')) {
+        if (-not $lumenRunProperties) { break }
+        $launcher = Join-Path $lumenRoot ('runtime/' + $name + '-Agent.exe')
+        $expected = '"' + $launcher + '" --data "' + $DataDir + '"'
+        $property = $lumenRunProperties.PSObject.Properties[$name]
+        if ($property -and $property.Value -eq $expected) { $lumenOwnedRun[$name] = $property.Value }
+    }
+    $lumenRemovedRun = @()
+    $lumenTaskChanged=$false;$lumenSettingsChanged=$false;$lumenLegacyTaskChanged=$false
     try {
         Assert-LumenRequest
         if ($Operation -eq 'Register') {
-            $lumenAction = New-ScheduledTaskAction -Execute $lumenLauncher -Argument $lumenArguments -WorkingDirectory $lumenRoot
+            $lumenAction = New-ScheduledTaskAction -Execute $lumenActionPlan.Execute -Argument $lumenActionPlan.Arguments -WorkingDirectory $lumenActionPlan.WorkingDirectory
             $lumenTrigger = New-ScheduledTaskTrigger -AtLogOn -User $UserSid
             $lumenPrincipal = New-ScheduledTaskPrincipal -UserId $UserSid -LogonType Interactive -RunLevel Highest
             $lumenTaskSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -156,12 +171,17 @@ try {
             Register-ScheduledTask -TaskPath '\' -TaskName $lumenTaskName -Action $lumenAction -Trigger $lumenTrigger -Principal $lumenPrincipal -Settings $lumenTaskSettings -Description $lumenDescription -Force | Out-Null
             if ($lumenLegacyTask) { $lumenLegacyTaskChanged=$true;Unregister-ScheduledTask -TaskPath '\' -TaskName $lumenLegacyTaskName -Confirm:$false }
             $lumenSettings.autoStart=$true;$lumenSettings.elevatedStartup=$true;$lumenSettings.startupTaskName=$lumenTaskName
+            $lumenSettings.approvedRuntimeRelease=$lumenRelease.Digest
         } else {
             if ($lumenExistingTask) { $lumenTaskChanged=$true;Unregister-ScheduledTask -TaskPath '\' -TaskName $lumenTaskName -Confirm:$false }
             if ($lumenLegacyTask) { $lumenLegacyTaskChanged=$true;Unregister-ScheduledTask -TaskPath '\' -TaskName $lumenLegacyTaskName -Confirm:$false }
             $lumenSettings.autoStart=$false;$lumenSettings.elevatedStartup=$false;$lumenSettings.startupTaskName=$null
+            $lumenSettings.approvedRuntimeRelease=$null
         }
-        if ($lumenOwnLegacyRun) { $lumenLegacyChanged=$true;Remove-ItemProperty -LiteralPath $lumenRegistryPath -Name 'LumenRGB' }
+        foreach ($name in $lumenOwnedRun.Keys) {
+            Remove-ItemProperty -LiteralPath $lumenRegistryPath -Name $name
+            $lumenRemovedRun += $name
+        }
         $lumenSettingsChanged=$true
         Write-LumenSettings ([Text.Encoding]::UTF8.GetBytes(($lumenSettings | ConvertTo-Json -Depth 16)))
         if ($Operation -eq 'Register' -and -not $NoStart) { Start-ScheduledTask -TaskPath '\' -TaskName $lumenTaskName }
@@ -170,7 +190,10 @@ try {
         if ($lumenTaskChanged) { try { if ($lumenExistingXml) { Register-ScheduledTask -TaskPath '\' -TaskName $lumenTaskName -Xml $lumenExistingXml -Force | Out-Null } else { Unregister-ScheduledTask -TaskPath '\' -TaskName $lumenTaskName -Confirm:$false -ErrorAction SilentlyContinue } } catch { $lumenRollbackErrors += $_.Exception.Message } }
         if ($lumenLegacyTaskChanged) { try { Register-ScheduledTask -TaskPath '\' -TaskName $lumenLegacyTaskName -Xml $lumenLegacyXml -Force | Out-Null } catch { $lumenRollbackErrors += $_.Exception.Message } }
         if ($lumenSettingsChanged) { try { if ($null -ne $lumenOriginalSettings) { Write-LumenSettings $lumenOriginalSettings } else { Remove-Item -LiteralPath $lumenSettingsPath -Force } } catch { $lumenRollbackErrors += $_.Exception.Message } }
-        if ($lumenLegacyChanged) { try { Set-ItemProperty -LiteralPath $lumenRegistryPath -Name 'LumenRGB' -Value $lumenLegacyRun } catch { $lumenRollbackErrors += $_.Exception.Message } }
+        foreach ($name in $lumenRemovedRun) {
+            try { Set-ItemProperty -LiteralPath $lumenRegistryPath -Name $name -Value $lumenOwnedRun[$name] }
+            catch { $lumenRollbackErrors += $_.Exception.Message }
+        }
         if ($lumenRollbackErrors.Count) { throw ($lumenOriginalError.Exception.Message + '; Не удалось полностью откатить: ' + ($lumenRollbackErrors -join '; ')) }
         throw $lumenOriginalError
     }

@@ -8,6 +8,7 @@ import * as visibility from '../shared/device-visibility.mjs';
 import * as scenes from '../shared/scene-config.mjs';
 import * as hydration from '../shared/studio-hydration.mjs';
 import * as deviceLayouts from '../shared/device-layouts.mjs';
+import * as deviceDedup from '../shared/device-dedup.mjs';
 
 const transpile=path=>ts.transpileModule(readFileSync(new URL(path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const hookSource=transpile('../src/mantine/useStudio.ts'),typeSource=transpile('../src/studio-types.ts');
@@ -23,7 +24,7 @@ function controller(){
  const remote={mode:'hardware',layout:fixture(),current:scenes.normalizeSceneConfig({effect:'prism'}),running:false};
  const react={useRef:initial=>{const i=cursor++;return slots[i]??(slots[i]={current:initial});},useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},useEffect:()=>{}};
  const types={};vm.runInNewContext(typeSource,{exports:types});
- const modules={'react':react,'../studio-types':types,'../../shared/spatial.mjs':spatial,'../../shared/device-visibility.mjs':visibility,'../../shared/scene-config.mjs':scenes,'../../shared/studio-hydration.mjs':hydration,'../../shared/device-layouts.mjs':deviceLayouts};
+ const modules={'react':react,'../studio-types':types,'../../shared/spatial.mjs':spatial,'../../shared/device-dedup.mjs':deviceDedup,'../../shared/device-visibility.mjs':visibility,'../../shared/scene-config.mjs':scenes,'../../shared/studio-hydration.mjs':hydration,'../../shared/device-layouts.mjs':deviceLayouts};
  const studio=async(method,args)=>{
   requests.push({method,args});
   if(method==='state')return structuredClone(remote);

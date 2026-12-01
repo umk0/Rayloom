@@ -12,6 +12,10 @@
 #include "RGBControllerKeyNames.h"
 #include "RGBController_SkyloongGK68HEPro.h"
 
+#include <chrono>
+#include <cstring>
+#include <thread>
+
 #define NA 0xFFFFFFFF
 
 static unsigned int matrix_map[5][16] =
@@ -50,6 +54,78 @@ static const char* led_names[GK68HE_PRO_LED_COUNT] =
     KEY_EN_RIGHT_FUNCTION,  KEY_EN_RIGHT_CONTROL,KEY_EN_LEFT_ARROW, KEY_EN_DOWN_ARROW,  KEY_EN_RIGHT_ARROW
 };
 
+#define EPOMAKER_HE108_LED_COUNT 108
+#define EPOMAKER_HE108_MATRIX_ROWS 6
+#define EPOMAKER_HE108_MATRIX_COLUMNS 25
+
+static unsigned int epomaker_he108_matrix_map[EPOMAKER_HE108_MATRIX_ROWS][EPOMAKER_HE108_MATRIX_COLUMNS] =
+{
+    { 0, NA, 1, 2, 3, 4, NA, 5, 6, 7, 8, NA, 9, 10, 11, 12, NA, 13, 14, 15, NA, 16, 17, 18, 19 },
+    { 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, NA, 34, 35, 36, NA, 37, 38, 39, 40, NA, NA },
+    { 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, NA, 55, 56, 57, NA, 58, 59, 60, 61, NA, NA },
+    { 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, NA, NA, NA, NA, NA, NA, 75, 76, 77, NA, NA, NA },
+    { 78, NA, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, NA, NA, NA, 90, NA, NA, 91, 92, 93, 94, NA, NA },
+    { 95, 96, 97, NA, 98, NA, 99, 100, 101, 102, NA, 103, 104, 105, NA, NA, NA, NA, NA, 106, NA, 107, NA, NA, NA }
+};
+
+static const unsigned char epomaker_he108_led_slots[EPOMAKER_HE108_LED_COUNT] =
+{
+    /* EPOMAKER Driver v4's HE108 profile uses a 128-slot user-picture buffer.
+     * Twenty slots are deliberately empty, and the live key order is scanned
+     * by columns rather than visual rows.  These entries translate Rayloom's
+     * native 108-key matrix into those firmware slots. */
+      0,   6,  12,  18,  24,  30,  36,  42,  48,  54,  60,  66,  72,  78,  84,  90,
+     96,  97,  98,  99,   1,   7,  13,  19,  25,  31,  37,  43,  49,  55,  61,  67,
+     73,  79,  85,  91,  86, 100, 101, 102, 103,   2,   8,  14,  20,  26,  32,  38,
+     44,  50,  56,  62,  68,  74,  80,  92,  87,  93, 104, 105, 106, 107,   3,   9,
+     15,  21,  27,  33,  39,  45,  51,  57,  63,  69,  81, 108, 109, 110,   4,  16,
+     22,  28,  34,  40,  46,  52,  58,  64,  70,  77,  88, 111, 112, 113, 114,   5,
+     11,  17,  41,  59,  65,  71,  82,  83,  89,  95, 115, 116
+};
+
+static const char* epomaker_he108_led_names[EPOMAKER_HE108_LED_COUNT] =
+{
+    KEY_EN_ESCAPE, KEY_EN_F1, KEY_EN_F2, KEY_EN_F3, KEY_EN_F4, KEY_EN_F5, KEY_EN_F6, KEY_EN_F7,
+    KEY_EN_F8, KEY_EN_F9, KEY_EN_F10, KEY_EN_F11, KEY_EN_F12, KEY_EN_PRINT_SCREEN, KEY_EN_SCROLL_LOCK,
+    KEY_EN_PAUSE_BREAK, "Calculator", "Mute", "Volume Down", "Volume Up", KEY_EN_BACK_TICK, KEY_EN_1,
+    KEY_EN_2, KEY_EN_3, KEY_EN_4, KEY_EN_5, KEY_EN_6, KEY_EN_7, KEY_EN_8, KEY_EN_9, KEY_EN_0, KEY_EN_MINUS,
+    KEY_EN_EQUALS, KEY_EN_BACKSPACE, KEY_EN_INSERT, KEY_EN_HOME, KEY_EN_PAGE_UP, KEY_EN_NUMPAD_LOCK,
+    KEY_EN_NUMPAD_DIVIDE, KEY_EN_NUMPAD_TIMES, KEY_EN_NUMPAD_MINUS, KEY_EN_TAB, KEY_EN_Q, KEY_EN_W, KEY_EN_E,
+    KEY_EN_R, KEY_EN_T, KEY_EN_Y, KEY_EN_U, KEY_EN_I, KEY_EN_O, KEY_EN_P, KEY_EN_LEFT_BRACKET,
+    KEY_EN_RIGHT_BRACKET, KEY_EN_BACK_SLASH, KEY_EN_DELETE, KEY_EN_END, KEY_EN_PAGE_DOWN, KEY_EN_NUMPAD_7,
+    KEY_EN_NUMPAD_8, KEY_EN_NUMPAD_9, KEY_EN_NUMPAD_PLUS, KEY_EN_CAPS_LOCK, KEY_EN_A, KEY_EN_S, KEY_EN_D,
+    KEY_EN_F, KEY_EN_G, KEY_EN_H, KEY_EN_J, KEY_EN_K, KEY_EN_L, KEY_EN_SEMICOLON, KEY_EN_QUOTE,
+    KEY_EN_ANSI_ENTER, KEY_EN_NUMPAD_4, KEY_EN_NUMPAD_5, KEY_EN_NUMPAD_6, KEY_EN_LEFT_SHIFT, KEY_EN_Z,
+    KEY_EN_X, KEY_EN_C, KEY_EN_V, KEY_EN_B, KEY_EN_N, KEY_EN_M, KEY_EN_COMMA, KEY_EN_PERIOD, KEY_EN_FORWARD_SLASH,
+    KEY_EN_RIGHT_SHIFT, KEY_EN_UP_ARROW, KEY_EN_NUMPAD_1, KEY_EN_NUMPAD_2, KEY_EN_NUMPAD_3, KEY_EN_NUMPAD_ENTER,
+    KEY_EN_LEFT_CONTROL, KEY_EN_LEFT_WINDOWS, KEY_EN_LEFT_ALT, KEY_EN_SPACE, KEY_EN_RIGHT_ALT, KEY_EN_RIGHT_FUNCTION,
+    KEY_EN_MENU, KEY_EN_RIGHT_CONTROL, KEY_EN_LEFT_ARROW, KEY_EN_DOWN_ARROW, KEY_EN_RIGHT_ARROW, KEY_EN_NUMPAD_0,
+    KEY_EN_NUMPAD_PERIOD
+};
+
+const RoyuanKeyboardLayout& GetRoyuanKeyboardLayout_SkyloongGK68HEPro()
+{
+    static const RoyuanKeyboardLayout layout =
+    {
+        "Skyloong GK68HE Pro", "Skyloong", "Skyloong GK68HE Pro lighting controller", GK68HE_PRO_LED_COUNT, 5, 16,
+        (unsigned int*)&matrix_map, led_slots, led_names
+    };
+
+    return(layout);
+}
+
+const RoyuanKeyboardLayout& GetRoyuanKeyboardLayout_EpomakerHE108()
+{
+    static const RoyuanKeyboardLayout layout =
+    {
+        "EPOMAKER HE108", "EPOMAKER", "EPOMAKER HE108 lighting controller", EPOMAKER_HE108_LED_COUNT,
+        EPOMAKER_HE108_MATRIX_ROWS, EPOMAKER_HE108_MATRIX_COLUMNS, (unsigned int*)&epomaker_he108_matrix_map,
+        epomaker_he108_led_slots, epomaker_he108_led_names
+    };
+
+    return(layout);
+}
+
 /**------------------------------------------------------------------*\
     @name Skyloong GK68HE Pro
     @category Keyboard
@@ -64,18 +140,25 @@ static const char* led_names[GK68HE_PRO_LED_COUNT] =
 \*-------------------------------------------------------------------*/
 
 RGBController_SkyloongGK68HEPro::RGBController_SkyloongGK68HEPro(RoyuanKeyboardController* controller_ptr)
+    : RGBController_SkyloongGK68HEPro(controller_ptr, GetRoyuanKeyboardLayout_SkyloongGK68HEPro())
 {
-    controller                              = controller_ptr;
+}
 
-    name                                    = "Skyloong GK68HE Pro";
-    vendor                                  = "Skyloong";
+RGBController_SkyloongGK68HEPro::RGBController_SkyloongGK68HEPro(RoyuanKeyboardController* controller_ptr, const RoyuanKeyboardLayout& layout)
+    : controller(controller_ptr), keyboard_layout(layout)
+{
+    name                                    = keyboard_layout.name;
+    vendor                                  = keyboard_layout.vendor;
     type                                    = DEVICE_TYPE_KEYBOARD;
-    description                             = "Skyloong GK68HE Pro lighting controller";
+    description                             = keyboard_layout.description;
     serial                                  = controller->GetSerial();
     location                                = controller->GetLocation();
 
     mode Direct;
-    Direct.name                             = "Direct";
+    /* `Direct` is a one-colour firmware mode.  Calling the base
+     * SetCustomMode previously selected it before the actual per-key profile,
+     * so every Rayloom frame became one colour for the whole keyboard. */
+    Direct.name                             = "Direct (solid)";
     Direct.value                            = controller->GetDirectModeID();
     Direct.flags                            = MODE_FLAG_HAS_BRIGHTNESS | MODE_FLAG_HAS_MODE_SPECIFIC_COLOR | MODE_FLAG_AUTOMATIC_SAVE;
     Direct.brightness_min                   = ROYUAN_SKYLOONG_GK68HE_PRO_BRIGHTNESS_MIN;
@@ -293,7 +376,7 @@ RGBController_SkyloongGK68HEPro::RGBController_SkyloongGK68HEPro(RoyuanKeyboardC
     mode_options.push_back(ROYUAN_SKYLOONG_GK68HE_PRO_OPTION_RAINBOW);
 
     mode CustomStaticProfile1;
-    CustomStaticProfile1.name               = "Custom Static Profile 1";
+    CustomStaticProfile1.name               = "Custom";
     CustomStaticProfile1.value              = ROYUAN_SKYLOONG_GK68HE_PRO_EFFECT_CUSTOM;
     CustomStaticProfile1.flags              = MODE_FLAG_HAS_BRIGHTNESS | MODE_FLAG_HAS_PER_LED_COLOR | MODE_FLAG_AUTOMATIC_SAVE;
     CustomStaticProfile1.brightness_min = ROYUAN_SKYLOONG_GK68HE_PRO_BRIGHTNESS_MIN;
@@ -480,7 +563,9 @@ RGBController_SkyloongGK68HEPro::RGBController_SkyloongGK68HEPro(RoyuanKeyboardC
 
     SetupZones();
 
-    for(unsigned int led_index = 0; led_index < GK68HE_PRO_LED_COUNT; led_index++)
+    flashed_colors.resize(keyboard_layout.led_count * 3);
+
+    for(unsigned int led_index = 0; led_index < keyboard_layout.led_count; led_index++)
     {
         colors[led_index] = seed_color;
 
@@ -504,19 +589,32 @@ void RGBController_SkyloongGK68HEPro::SetupZones()
     zone keyboard_zone;
     keyboard_zone.name              = "Keyboard";
     keyboard_zone.type              = ZONE_TYPE_MATRIX;
-    keyboard_zone.leds_min          = GK68HE_PRO_LED_COUNT;
-    keyboard_zone.leds_max          = GK68HE_PRO_LED_COUNT;
-    keyboard_zone.leds_count        = GK68HE_PRO_LED_COUNT;
-    keyboard_zone.matrix_map.Set(5, 16, (unsigned int*)&matrix_map);
+    keyboard_zone.leds_min          = keyboard_layout.led_count;
+    keyboard_zone.leds_max          = keyboard_layout.led_count;
+    keyboard_zone.leds_count        = keyboard_layout.led_count;
+    keyboard_zone.matrix_map.Set(keyboard_layout.matrix_rows, keyboard_layout.matrix_columns, keyboard_layout.matrix_map);
     zones.push_back(keyboard_zone);
 
-    for(unsigned int led_index = 0; led_index < GK68HE_PRO_LED_COUNT; led_index++)
+    zone side_light_zone;
+    side_light_zone.name               = "Side lighting";
+    side_light_zone.type               = ZONE_TYPE_SINGLE;
+    side_light_zone.leds_min           = 1;
+    side_light_zone.leds_max           = 1;
+    side_light_zone.leds_count         = 1;
+    zones.push_back(side_light_zone);
+
+    for(unsigned int led_index = 0; led_index < keyboard_layout.led_count; led_index++)
     {
         led keyboard_led;
-        keyboard_led.name           = led_names[led_index];
-        keyboard_led.value          = led_slots[led_index];
+        keyboard_led.name           = keyboard_layout.led_names[led_index];
+        keyboard_led.value          = keyboard_layout.led_slots[led_index];
         leds.push_back(keyboard_led);
     }
+
+    led side_light_led;
+    side_light_led.name                = "Side lighting";
+    side_light_led.value               = keyboard_layout.led_count;
+    leds.push_back(side_light_led);
 
     SetupColors();
 }
@@ -529,7 +627,7 @@ void RGBController_SkyloongGK68HEPro::DeviceUpdateLEDs()
         {
             SendCustomLayer();
 
-            for(unsigned int led_index = 0; led_index < GK68HE_PRO_LED_COUNT; led_index++)
+            for(unsigned int led_index = 0; led_index < keyboard_layout.led_count; led_index++)
             {
                 flashed_colors[(led_index * 3) + 0] = RGBGetRValue(colors[led_index]);
                 flashed_colors[(led_index * 3) + 1] = RGBGetGValue(colors[led_index]);
@@ -538,6 +636,8 @@ void RGBController_SkyloongGK68HEPro::DeviceUpdateLEDs()
 
             layer_flashed = true;
         }
+
+        UpdateSideLight();
 
         return;
     }
@@ -611,6 +711,86 @@ void RGBController_SkyloongGK68HEPro::DeviceUpdateMode()
     controller->SetColor(RGBGetRValue(color), RGBGetGValue(color), RGBGetBValue(color));
 }
 
+bool RGBController_SkyloongGK68HEPro::SupportsPerKeyStreaming() const
+{
+    return std::strcmp(keyboard_layout.name, "EPOMAKER HE108") != 0;
+}
+
+bool RGBController_SkyloongGK68HEPro::SupportsDeviceAnimation() const
+{
+    // HE108 uses the vendor's lightLayout `ji`, which lacks LightUserColor
+    // (mode 25). A shared SET_USERGIF method is not board support. Keep the
+    // experimental writer unreachable until a specific board is verified.
+    return false;
+}
+
+unsigned int RGBController_SkyloongGK68HEPro::GetDeviceAnimationLEDCount() const
+{
+    return keyboard_layout.led_count;
+}
+
+bool RGBController_SkyloongGK68HEPro::UploadDeviceAnimation(const std::vector<std::vector<RGBColor>>& frames, const std::vector<unsigned short>& delay_ticks)
+{
+    if(!SupportsDeviceAnimation()
+    || frames.size() < 2
+    || frames.size() > 255
+    || frames.size() != delay_ticks.size())
+    {
+        return(false);
+    }
+
+    for(const auto& frame : frames)
+    {
+        if(frame.size() != keyboard_layout.led_count)
+        {
+            return(false);
+        }
+    }
+
+    /* The vendor driver selects LightUserColor (mode 25) before it starts the
+     * GIF writer.  Retain that order: selecting the old Custom/UserPic mode
+     * afterwards turns the sequence back into a static flash layer. */
+    controller->SetOption(ROYUAN_SKYLOONG_GK68HE_PRO_OPTION_USER_COLOR);
+    controller->SetMode(
+        ROYUAN_SKYLOONG_GK68HE_PRO_EFFECT_USER_GIF,
+        ROYUAN_SKYLOONG_GK68HE_PRO_SPEED_DEFAULT,
+        ROYUAN_SKYLOONG_GK68HE_PRO_BRIGHTNESS_DEFAULT
+    );
+
+    if(!controller->StartUserGif())
+    {
+        return(false);
+    }
+
+    /* The stock application waits for the device's animation writer to be
+     * ready before transmitting the first frame. */
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+    for(unsigned int frame_index = 0; frame_index < frames.size(); frame_index++)
+    {
+        unsigned char slot_colors[ROYUAN_SKYLOONG_GK68HE_PRO_USERPIC_SLOTS * 3] = { 0x00 };
+
+        for(unsigned int led_index = 0; led_index < keyboard_layout.led_count; led_index++)
+        {
+            const unsigned int slot = keyboard_layout.led_slots[led_index];
+            slot_colors[(slot * 3) + 0] = RGBGetRValue(frames[frame_index][led_index]);
+            slot_colors[(slot * 3) + 1] = RGBGetGValue(frames[frame_index][led_index]);
+            slot_colors[(slot * 3) + 2] = RGBGetBValue(frames[frame_index][led_index]);
+        }
+
+        if(!controller->SetUserGifFrame(
+            slot_colors,
+            static_cast<unsigned char>(frame_index),
+            static_cast<unsigned char>(frames.size()),
+            delay_ticks[frame_index]))
+        {
+            return(false);
+        }
+    }
+
+    return(true);
+}
+
 bool RGBController_SkyloongGK68HEPro::LayerColorsChanged()
 {
     if(!layer_flashed)
@@ -618,7 +798,7 @@ bool RGBController_SkyloongGK68HEPro::LayerColorsChanged()
         return true;
     }
 
-    for(unsigned int led_index = 0; led_index < GK68HE_PRO_LED_COUNT; led_index++)
+    for(unsigned int led_index = 0; led_index < keyboard_layout.led_count; led_index++)
     {
         if(RGBGetRValue(colors[led_index]) != flashed_colors[(led_index * 3) + 0]
         || RGBGetGValue(colors[led_index]) != flashed_colors[(led_index * 3) + 1]
@@ -631,13 +811,37 @@ bool RGBController_SkyloongGK68HEPro::LayerColorsChanged()
     return false;
 }
 
+void RGBController_SkyloongGK68HEPro::UpdateSideLight()
+{
+    const RGBColor side_color = colors[keyboard_layout.led_count];
+
+    if(side_light_flashed && side_color == flashed_side_color)
+    {
+        return;
+    }
+
+    /* The firmware's side-light mode is its own static effect.  Rayloom
+     * exposes it as one logical LED, so it can be independently grouped,
+     * positioned, disabled, or animated by the scene engine. */
+    controller->SetSideLight(
+        ROYUAN_SKYLOONG_GK68HE_PRO_EFFECT_ALWAYS_ON,
+        ROYUAN_SKYLOONG_GK68HE_PRO_SPEED_DEFAULT,
+        ROYUAN_SKYLOONG_GK68HE_PRO_BRIGHTNESS_DEFAULT,
+        ROYUAN_SKYLOONG_GK68HE_PRO_OPTION_USER_COLOR,
+        RGBGetRValue(side_color), RGBGetGValue(side_color), RGBGetBValue(side_color)
+    );
+
+    flashed_side_color = side_color;
+    side_light_flashed = true;
+}
+
 void RGBController_SkyloongGK68HEPro::SendCustomLayer()
 {
     unsigned char slot_colors[ROYUAN_SKYLOONG_GK68HE_PRO_USERPIC_SLOTS * 3] = { 0x00 };
 
-    for(unsigned int led_index = 0; led_index < GK68HE_PRO_LED_COUNT; led_index++)
+    for(unsigned int led_index = 0; led_index < keyboard_layout.led_count; led_index++)
     {
-        unsigned int slot = led_slots[led_index];
+        unsigned int slot = keyboard_layout.led_slots[led_index];
 
         slot_colors[(slot * 3) + 0] = RGBGetRValue(colors[led_index]);
         slot_colors[(slot * 3) + 1] = RGBGetGValue(colors[led_index]);
@@ -645,6 +849,9 @@ void RGBController_SkyloongGK68HEPro::SendCustomLayer()
     }
 
     controller->SetUserPic(slot_colors, mode_options[active_mode] >> 4);
-    controller->SetOption(mode_options[active_mode]);
-    controller->SetMode(modes[active_mode].value, modes[active_mode].speed, modes[active_mode].brightness);
+
+    /* SetCustomMode/DeviceUpdateMode already selected this profile.  Replaying
+     * SET_LEDPARAM after every seven-packet layer upload restarts the firmware
+     * effect engine and makes HE108 visibly blink between frames.  Keep the
+     * mode stable; only the custom layer needs refreshing. */
 }

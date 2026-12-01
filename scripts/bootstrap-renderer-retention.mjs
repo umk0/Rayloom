@@ -83,7 +83,7 @@ export function bootstrapRendererRetention(workspace,{apply=false}={}){
   return {...result,applied:true};
 }
 
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+if(import.meta.main){
   if(process.argv.slice(2).some(arg=>arg!=='--apply'))throw Error('Usage: node scripts/bootstrap-renderer-retention.mjs [--apply]');
   console.log(JSON.stringify(bootstrapRendererRetention(fileURLToPath(new URL('..',import.meta.url)),{apply:process.argv.includes('--apply')}),null,2));
 }

@@ -4,14 +4,16 @@ import {randomUUID} from 'node:crypto';
 import {Worker} from 'node:worker_threads';
 import {setTimeout as delay} from 'node:timers/promises';
 import {worldPoints,validateLayout,deviceKey,identity} from '../shared/spatial.mjs';
+import {dedupeDevices} from '../shared/device-dedup.mjs';
 import {migrateLegacyLayout} from '../shared/legacy-brand-migration.mjs';
 import {normalizeSceneConfig} from '../shared/scene-config.mjs';
 import {nativeEffectSettings} from '../shared/native-effect-config.mjs';
 import {BUILTIN_EFFECTS} from '../shared/builtin-effects.mjs';
 import {normalizeEffectParameterValues} from '../shared/effect-parameters.mjs';
 import {calibrateColor,normalizeCalibration,logicalColor,inferChannelOrder,CALIBRATION_PROBES} from '../shared/color-calibration.mjs';
-import {validateManifest} from '../sdk/runtime.mjs';
-import {projectSampleIndices} from './frame-renderer.mjs';
+import {loadSdkPacks} from './sdk-packs.mjs';
+import {projectSampleIndices,renderSpatialFrame} from './frame-renderer.mjs';
+import {bakeDeviceAnimation,deviceAnimationCapability,supportsPerKeyStreaming} from './device-animation.mjs';
 
 const emptyMetrics=()=>({targetFps:60,achievedFps:0,frameMs:0,renderMs:0,sendMs:0,droppedFrames:0,frames:0,kind:'idle',sourceFps:0,sourceFrames:0});
 
@@ -20,35 +22,27 @@ export class StudioService {
   this.root=root;this.dir=path.join(dataDir,'studio');this.getCore=getCore;
   fs.mkdirSync(this.dir,{recursive:true});
   this.running=false;this.inflight=false;this.frame=0;this.error='';this.warnings=[];this.events={health:1,ammo:1};this.current=null;
-  this.metrics=emptyMetrics();this.workerPending=new Map();this.workerSequence=0;this.generation=0;this.loadPlugins();
+  this.metrics=emptyMetrics();this.worker=null;this.workerPending=new Map();this.workerSequence=0;this.generation=0;this.deviceAnimations=[];this.loadPlugins();
  }
  file(name){return path.join(this.dir,name+'.json');}
  read(name,fallback){try{return JSON.parse(fs.readFileSync(this.file(name),'utf8'));}catch{return fallback;}}
  write(name,value){fs.writeFileSync(this.file(name)+'.tmp',JSON.stringify(value,null,2));fs.renameSync(this.file(name)+'.tmp',this.file(name));}
  loadPlugins(){
-  this.plugins=[];this.pluginErrors=[];
-  const dirs=[path.join(this.root,'sdk/examples/reactor'),path.join(this.dir,'extensions')];
-  fs.mkdirSync(dirs[1],{recursive:true});
-  for(const dir of fs.readdirSync(dirs[1],{withFileTypes:true}).filter(d=>d.isDirectory()))dirs.push(path.join(dirs[1],dir.name));
-  for(const dir of dirs){
-   const f=path.join(dir,'manifest.json');if(!fs.existsSync(f))continue;
-   try{
-    if(fs.statSync(f).size>256000)throw Error('Manifest too large');
-    const m=validateManifest(JSON.parse(fs.readFileSync(f,'utf8')));
-    if(this.plugins.some(p=>p.id===m.id))throw Error('Duplicate plugin ID');
-    this.plugins.push(m);
-   }catch(e){this.pluginErrors.push({folder:path.basename(dir),error:e.message});}
-  }
+  ({plugins:this.plugins,pluginErrors:this.pluginErrors}=loadSdkPacks(this.root,this.dir));
  }
   getLayout(){return migrateLegacyLayout(this.read('layout',{version:1,components:[],groups:[{id:'all',name:'Всё пространство',members:[]}],scenes:[]}));}
  state(){
-  return {layout:this.getLayout(),running:this.running,frame:this.frame,error:this.error,warnings:[...this.warnings],current:this.current,
+   return {layout:this.getLayout(),running:this.running,frame:this.frame,error:this.error,warnings:[...this.warnings],current:this.current,deviceAnimations:this.deviceAnimations.map(animation=>({device:animation.device,frames:animation.frames,effectiveFps:animation.effectiveFps,durationMs:animation.durationMs,sideLightingIncluded:animation.sideLightingIncluded})),
    metrics:this.liveMetrics(),canvasSession:this.canvasSession??null,
    identifying:this.identification?{component:this.identification.component,flash:this.identification.flash}:null,
    calibration:this.calibrationState(),
    plugins:this.plugins,pluginErrors:this.pluginErrors,events:this.events,templates:this.read('templates',[]),scenes:this.read('scenes',[])};
  }
  liveMetrics(){
+  if(this.deviceAnimations.length){
+   const deviceAnimationFps=Math.min(...this.deviceAnimations.map(animation=>animation.effectiveFps));
+   return {...this.metrics,achievedFps:this.running?(this.metrics.kind==='device'?deviceAnimationFps:this.metrics.achievedFps):0,deviceAnimationFps,deviceResident:true,frameAgeMs:null,inflight:this.inflight};
+  }
   const now=performance.now(),last=this.completedTimes?.at(-1),sourceLast=this.sourceTimes?.at(-1),age=last===undefined?null:now-last,threshold=Math.max(500,2500/this.metrics.targetFps);
   return {...this.metrics,achievedFps:this.running&&age!==null&&age<threshold?this.metrics.achievedFps:0,sourceFps:this.running&&sourceLast!==undefined&&now-sourceLast<threshold?this.metrics.sourceFps:0,frameAgeMs:age,inflight:this.inflight};
  }
@@ -148,10 +142,16 @@ export class StudioService {
   if(this.paceTask)await this.paceTask.catch(()=>{});
   let failure;
   if(this.outputQueued){try{await this.getCore().call('devices.flush');this.outputQueued=false;}catch(e){failure=e;}}
+   const deviceAnimations=this.deviceAnimations;this.deviceAnimations=[];
+   if(deviceAnimations.length)try{
+    const frames=deviceAnimations.map(animation=>({device:animation.device,pixels:Array.from({length:animation.ledCount},(_,led)=>[led,0])}));
+    await this.getCore().call('devices.prepare',{frames:frames.map(frame=>({device:frame.device,pixels:[]}))});
+    await this.getCore().call('devices.frame',{frames});await this.getCore().call('devices.flush');
+   }catch(e){failure??=e;}
   if(this.worker){const worker=this.worker;this.worker=null;await worker.terminate();}
   if(this.nativeRunning){this.nativeRunning=false;try{await this.rpc('effects','stop');}catch(e){failure??=e;}}
   if(this.mapIndex!==undefined){const index=this.mapIndex;this.mapIndex=undefined;try{await this.rpc('visualmap','register',{index,enabled:false});}catch(e){failure??=e;}}
-  this.nativeSource=null;this.lastCanvas=null;
+  this.nativeSource=null;this.pendingCanvasFrame=null;
   if(failure)throw failure;
  }
  async startWorker(config,effect){
@@ -166,12 +166,12 @@ export class StudioService {
   worker.on('error',fail);worker.on('exit',code=>fail(Error('Вычислитель кадров завершён ('+code+').')));
   await this.workerCall({type:'init',points:this.points,config,effect});
  }
- workerCall(message){
+ workerCall(message,transfer){
   if(!this.worker)return Promise.reject(Error('Вычислитель кадров не запущен.'));
   const id=++this.workerSequence;
   return new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>{this.workerPending.delete(id);reject(Error('Вычисление кадра заняло слишком много времени.'));},5000);
-   this.workerPending.set(id,{resolve,reject,timer});this.worker.postMessage({...message,id});
+   this.workerPending.set(id,{resolve,reject,timer});this.worker.postMessage({...message,id},transfer);
   });
  }
  prepareTargets(points,available){
@@ -199,6 +199,57 @@ export class StudioService {
   }
   this.frames=[...devices.values()].map(d=>({device:d.device,pixels:[...d.pixels.values()]}));
  }
+  deviceAnimationPlans(config,effect){
+   /* On-device loops are appropriate for Rayloom's deterministic builtins.
+    * Screen, game, Canvas, plugins and OpenRGB effects all need current input
+    * and therefore stay on the live renderer. */
+   // Only a board-specific capability may enable a stored animation. Shared
+   // vendor methods are not evidence that a particular board implements it.
+   if(config.deviceAnimation!==true||config.gameReactive||config.effect==='solid'||config.effect.startsWith('openrgb:')||config.effect.startsWith('canvas:')||effect)return [];
+   const plans=[];
+   for(const frame of this.frames){
+    const device=this.devices.get(deviceKey(frame.device)),capability=deviceAnimationCapability(device);if(!capability)continue;
+    const points=this.points.filter(point=>point.deviceKey===deviceKey(frame.device));if(!points.length)continue;
+    const baked=bakeDeviceAnimation({device,points,fps:config.fps,render:time=>renderSpatialFrame(points,config,this.events,time,effect)});
+    plans.push({device:frame.device,ledCount:capability.ledCount,frames:baked.frames,delayTicks:baked.delayTicks,effectiveFps:baked.effectiveFps,durationMs:baked.durationMs,sideLightingIncluded:capability.sideLightingIncluded});
+   }
+   return plans;
+  }
+  async uploadDeviceAnimations(plans){
+   for(const plan of plans)await this.getCore().call('devices.animation.upload',{device:plan.device,frames:plan.frames,delayTicks:plan.delayTicks});
+   this.deviceAnimations=plans.map(({device,ledCount,effectiveFps,durationMs,sideLightingIncluded,frames})=>({device,ledCount,effectiveFps,durationMs,sideLightingIncluded,frames:frames.length}));
+   /* A normal frame write would switch the same controller back to SET_USERPIC
+    * and destroy the loop.  The side strip is deliberately excluded until its
+    * independent dynamic protocol is implemented. */
+   const animated=new Set(plans.map(plan=>deviceKey(plan.device)));this.frames=this.frames.filter(frame=>!animated.has(deviceKey(frame.device)));
+   if(plans.some(plan=>!plan.sideLightingIncluded))this.warnings.push('HE108 воспроизводит клавиши автономно; боковая подсветка пока сохраняет отдельный статичный режим.');
+  }
+  staticDeviceFrames(config,effect){
+   // SET_USERPIC persists a static layer. Never silently replace an animation
+   // with its first frame, or send the flash writer a continuous frame stream.
+   const isStatic=config.effect==='solid'&&!config.gameReactive;
+   const colors=isStatic?renderSpatialFrame(this.points,config,this.events,0,effect):null;
+   const stable=[],protectedDevices=new Set();
+   for(const frame of this.frames){
+    const key=deviceKey(frame.device),device=this.devices.get(key);
+    if(supportsPerKeyStreaming(device))continue;
+    protectedDevices.add(key);
+    if(!isStatic){
+     this.warnings.unshift('«'+device.name+'»: поклавишная анимация Rayloom пока не поддерживается. Текущая подсветка клавиатуры оставлена без изменений.');
+     continue;
+    }
+    const points=[];for(let index=0;index<this.points.length;index++)if(this.points[index].deviceKey===key)points.push({point:this.points[index],index});
+    const leds=new Set(points.map(item=>item.point.led));
+    if(leds.size!==device.ledCount){
+     this.warnings.push('«'+device.name+'»: поток кадров отключён, чтобы не тормозить ввод. Неполная карта оставлена без изменений.');
+     continue;
+    }
+    const byLed=new Map(points.map(({point,index})=>[point.led,colors?colors[index]:calibrateColor(config.color,point.calibration)]));
+    stable.push({device:frame.device,pixels:frame.pixels.map(([led])=>[led,byLed.get(led)??0])});
+   }
+   if(protectedDevices.size)this.frames=this.frames.filter(frame=>!protectedDevices.has(deviceKey(frame.device)));
+   return stable;
+  }
  async play(input){
   // Validate before taking ownership: a malformed edit must not stop a working scene.
   const config=normalizeSceneConfig(input,this.current??{});
@@ -223,20 +274,28 @@ export class StudioService {
    checkCurrent();
    await this.quietNative();
    checkCurrent();
-   const available=new Map((await this.getCore().call('devices.list')).map(d=>[deviceKey(d),d]));
+   const available=new Map(dedupeDevices(await this.getCore().call('devices.list')).map(d=>[deviceKey(d),d]));
    checkCurrent();
-   this.prepareTargets(points,available);
-   await this.getCore().call('devices.prepare',{frames:this.frames.map(f=>({device:f.device,pixels:[]}))});
+    this.prepareTargets(points,available);
+    const deviceAnimations=this.deviceAnimationPlans(config,effect);
+    if(deviceAnimations.length){await this.uploadDeviceAnimations(deviceAnimations);checkCurrent();}
+    const inputSafeFrames=this.staticDeviceFrames(config,effect);
+    if(!this.frames.length&&!deviceAnimations.length&&!inputSafeFrames.length)throw Error(this.warnings[0]??'В этой группе нет устройств, поддерживающих выбранный эффект.');
+    if(inputSafeFrames.length){
+     await this.getCore().call('devices.prepare',{frames:inputSafeFrames.map(frame=>({device:frame.device,pixels:[]}))});
+     await this.getCore().call('devices.frame',{frames:inputSafeFrames});await this.getCore().call('devices.flush');checkCurrent();
+    }
+    if(this.frames.length)await this.getCore().call('devices.prepare',{frames:this.frames.map(f=>({device:f.device,pixels:[]}))});
    checkCurrent();
-   if(config.effect.startsWith('openrgb:'))await this.prepareNative(config);
+   if(config.effect.startsWith('openrgb:')&&this.frames.length)await this.prepareNative(config);
    checkCurrent();
-   await this.startWorker(config,effect);
+    if(this.frames.length)await this.startWorker(config,effect);
    checkCurrent();
    this.current=config;this.error='';this.started=performance.now();this.running=true;
-   this.metrics={...emptyMetrics(),targetFps:config.fps,kind:config.effect.startsWith('openrgb:')?'native':config.effect.startsWith('canvas:')?'canvas':'spatial'};
-   this.completedTimes=[];this.sourceTimes=[];this.firstCompletedAt=null;this.lastCanvas=null;this.lastCanvasSequence=-1;
+    this.metrics={...emptyMetrics(),targetFps:config.fps,achievedFps:deviceAnimations.length?Math.min(...deviceAnimations.map(plan=>plan.effectiveFps)):0,kind:deviceAnimations.length?(this.frames.length?'spatial+device':'device'):this.frames.length?(config.effect.startsWith('openrgb:')?'native':config.effect.startsWith('canvas:')?'canvas':'spatial'):(inputSafeFrames.length?'static':'spatial')};
+   this.completedTimes=[];this.sourceTimes=[];this.firstCompletedAt=null;this.pendingCanvasFrame=null;this.lastCanvasSequence=-1;
    if(this.metrics.kind==='canvas')this.canvasSession=randomUUID();
-   this.nextAt=this.started;await this.runFrame();this.schedule();
+    if(this.frames.length){this.nextAt=this.started;await this.runFrame();this.schedule();}
    return this.state();
   }catch(e){await this.stopOutput();if(generation!==this.generation)return this.state();this.error=e.message;throw e;}
  }
@@ -263,7 +322,7 @@ export class StudioService {
  }
  runFrame(){
   if(!this.running||this.inflight)return Promise.resolve();
-  if(this.metrics.kind==='canvas'&&!this.lastCanvas)return Promise.resolve();
+  if(this.metrics.kind==='canvas'&&this.lastCanvasSequence<0)return Promise.resolve();
   this.inflight=true;
   const task=this.tick().finally(()=>{this.inflight=false;if(this.frameTask===task)this.frameTask=null;});
   this.frameTask=task;return task;
@@ -276,7 +335,10 @@ export class StudioService {
     source=await this.getCore().call('devices.sample',{device:this.nativeSource.device,indices:this.nativeSource.indices});
     if(!Array.isArray(source)||source.length!==this.points.length)throw Error('Ядро вернуло неполный кадр эффекта.');
    }
-   const result=await this.workerCall({type:'render',kind,t:(begun-this.started)/1000,events:this.events,colors:source,frame:kind==='canvas'?this.lastCanvas:undefined});
+   const frame=kind==='canvas'?this.pendingCanvasFrame:undefined;
+   // The worker keeps the last image for static HTML or slower Canvas paints.
+   if(frame)this.pendingCanvasFrame=null;
+   const result=await this.workerCall({type:'render',kind,t:(begun-this.started)/1000,events:this.events,colors:source,frame},frame?[frame.rgba.buffer]:undefined);
    // Stop can arrive while the worker calculates; never send that late frame.
    if(!this.running)return;
    for(let i=0;i<result.colors.length;i++)this.targets[i][1]=result.colors[i];
@@ -300,8 +362,9 @@ export class StudioService {
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1||width>128||height>128)throw Error('Размер Canvas должен быть от 1 × 1 до 128 × 128.');
   if(!(Array.isArray(rgba)||ArrayBuffer.isView(rgba))||rgba.length!==width*height*4)throw Error('Canvas должен передать полный RGBA-кадр.');
   const bytes=new Uint8Array(rgba.length);
-  for(let i=0;i<rgba.length;i++){const value=rgba[i];if(!Number.isInteger(value)||value<0||value>255)throw Error('Цвет Canvas должен содержать байты 0…255.');bytes[i]=value;}
-  this.lastCanvasSequence=next;this.lastCanvas={width,height,rgba:bytes};
+  if(rgba instanceof Uint8Array)bytes.set(rgba);
+  else for(let i=0;i<rgba.length;i++){const value=rgba[i];if(!Number.isInteger(value)||value<0||value>255)throw Error('Цвет Canvas должен содержать байты 0…255.');bytes[i]=value;}
+  this.lastCanvasSequence=next;this.pendingCanvasFrame={width,height,rgba:bytes};
   const now=performance.now();this.sourceTimes.push(now);while(this.sourceTimes.length&&this.sourceTimes[0]<now-2000)this.sourceTimes.shift();
   this.metrics.sourceFrames++;this.metrics.sourceFps=this.sourceTimes.length>1?(this.sourceTimes.length-1)*1000/(now-this.sourceTimes[0]):0;
   return {accepted:true,sequence:next};
@@ -336,7 +399,7 @@ export class StudioService {
   if(saved.httphook?.running)await this.rpc('httphook','start');
   if(saved.effects?.Effects.some(e=>e.AutoStart))await this.rpc('effects','scene.apply',{profile:saved.effects});
  }
- diagnosticDevices(devices){return devices.filter(d=>d.connected!==false&&d.serial!=='VISUAL_MAP_VISUAL_CONTROLLER_SERIAL'&&d.ledCount>0);}
+ diagnosticDevices(devices){return dedupeDevices(devices).filter(d=>d.connected!==false&&d.serial!=='VISUAL_MAP_VISUAL_CONTROLLER_SERIAL'&&d.ledCount>0);}
  captureDeviceColors(devices){return this.diagnosticDevices(devices).map(d=>({device:identity(d),pixels:Array.from({length:d.ledCount},(_,i)=>[i,d.colors?.[i]??0]),activeMode:d.activeMode,modeCount:d.modeCount,zoneModes:d.zones?.map(z=>z.activeMode)}));}
  async blackoutDevices(snapshot){
   await this.getCore().call('devices.prepare',{frames:snapshot.map(f=>({device:f.device,pixels:[]}))});

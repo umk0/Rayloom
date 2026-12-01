@@ -8,7 +8,7 @@ import {MatrixEditor} from './MatrixEditor';
 import {CalibrationWizard} from './CalibrationWizard';
 import './spatial.css';
 
-type Props={component:Component;device?:Device;layout:Layout;onCalibrationApplied:(layout:Layout,calibrationBase?:Layout)=>void;onChange:(c:Component)=>void;onGroupsChange?:(groups:Layout['groups'])=>void;onSplit:(c:Component)=>void;onBack:()=>void;onIdentify:(led?:number,color?:number)=>Promise<void>;onSaveTemplate:()=>Promise<void>;onEditLayout?:()=>void;templates:any[];run:(fn:()=>Promise<any>,message?:string)=>Promise<void>;busy:boolean};
+type Props={component:Component;device?:Device;layout:Layout;onCalibrationApplied:(layout:Layout,calibrationBase?:Layout)=>void;onChange:(c:Component)=>void;onGroupsChange?:(groups:Layout['groups'])=>void;onSplit:(c:Component)=>void;onBack:()=>void;onIdentify:(led?:number,color?:number)=>Promise<void>;onSaveTemplate:()=>Promise<void>;onEditLayout?:(opener:HTMLButtonElement)=>void;templates:any[];run:(fn:()=>Promise<any>,message?:string)=>Promise<void>;busy:boolean};
 
 export function PortInspector({component,device,layout,onCalibrationApplied,onChange,onGroupsChange,onSplit,onBack,onIdentify,onSaveTemplate,onEditLayout,templates,run,busy}:Props){
  const [calibrating,setCalibrating]=useState<{id:string;revision:number}|null>(null),calibrationRevision=useRef(0);
@@ -37,7 +37,7 @@ export function PortInspector({component,device,layout,onCalibrationApplied,onCh
    <BoundedNumber label="Яркость этого компонента" min={0} max={100} value={calibration.brightness} hint="Проценты от общей яркости" onChange={brightness=>onChange({...component,calibration:{...calibration,brightness}})}/>
   </section>
 
-  {onEditLayout&&<section className="port-position" aria-label="Макет светодиодов"><h3>Макет светодиодов</h3><p>Выберите готовую схему или расположите LED под своё устройство.</p><Button variant="light" disabled={busy||!component.points.length} onClick={onEditLayout}><Layers3 size={15}/>Выбрать или создать макет</Button></section>}
+  {onEditLayout&&<section className="port-position" aria-label="Макет светодиодов"><h3>Макет светодиодов</h3><p>Выберите готовую схему или расположите LED под своё устройство.</p><Button variant="light" disabled={busy||!component.points.length} onClick={event=>onEditLayout(event.currentTarget)}><Layers3 size={15}/>Выбрать или создать макет</Button></section>}
 
   <section className="port-position" aria-label="Положение компонента">
    <div className="section-heading-plain"><h3>Положение</h3><Button size="sm" variant="subtle" onClick={()=>onChange({...component,pose:{...component.pose,x:0,y:0,z:0}})}>В центр</Button></div>

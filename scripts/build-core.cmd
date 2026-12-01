@@ -2,9 +2,10 @@
 setlocal
 cd /d "%~dp0.."
 set "LUMEN_ROOT=%CD%"
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" x64
+call "%~dp0native-build-env.cmd"
 if errorlevel 1 exit /b %errorlevel%
-set "PATH=%LUMEN_ROOT%\tooling\qt\msvc2022_64\bin;%LUMEN_ROOT%\tooling\jom;%PATH%"
+node scripts\build-mbedtls.mjs
+if errorlevel 1 exit /b %errorlevel%
 cd /d "%LUMEN_ROOT%\core"
 if /I "%~1"=="--incremental" goto compile
 qmake OpenRGB.pro CONFIG-=debug_and_release CONFIG+=release
@@ -16,7 +17,10 @@ if errorlevel 1 exit /b %errorlevel%
 windeployqt --no-translations --no-system-d3d-compiler --no-opengl-sw release\Rayloom-Core.exe
 if errorlevel 1 exit /b %errorlevel%
 copy /y "%LUMEN_ROOT%\tooling\qt\msvc2022_64\bin\Qt6Core5Compat.dll" release\
+if errorlevel 1 exit /b %errorlevel%
 copy /y "%LUMEN_ROOT%\tooling\qt\msvc2022_64\bin\Qt6OpenGL.dll" release\
+if errorlevel 1 exit /b %errorlevel%
+if exist "%LUMEN_ROOT%\downloads\lhwm-wrapper.dll" copy /y "%LUMEN_ROOT%\downloads\lhwm-wrapper.dll" release\
 exit /b %errorlevel%
 :exe_only
 if not exist release\Qt6Core.dll exit /b 2

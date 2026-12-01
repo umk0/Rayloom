@@ -1,0 +1,46 @@
+name: Linux experimental build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['core/**', 'plugins/**', 'desktop/**', 'shared/**', 'scripts/*linux*', '.github/workflows/linux.yml']
+  pull_request:
+    paths: ['core/**', 'plugins/**', 'desktop/**', 'shared/**', 'scripts/*linux*', '.github/workflows/linux.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+          cache: npm
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build curl pkg-config qmake6 qt6-base-dev qt6-tools-dev-tools qt6-tools-dev qt6-5compat-dev qt6-multimedia-dev qt6-svg-dev libusb-1.0-0-dev libhidapi-dev libgl-dev libglib2.0-dev libgtop2-dev libsensors-dev libpulse-dev libopenal-dev libpipewire-0.3-dev xvfb xauth
+      - run: npm ci
+      - run: bash scripts/build-linux.sh
+      - run: xvfb-run -a node scripts/test-linux-native.mjs
+      - name: Package native preview
+        env:
+          RAYLOOM_ARCH: ${{ matrix.arch }}
+        run: bash scripts/package-linux.sh "$RAYLOOM_ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rayloom-linux-${{ matrix.arch }}-preview
+          path: artifacts/distribution/Rayloom-*-Linux-*.tar.gz*
+          if-no-files-found: error

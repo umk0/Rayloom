@@ -88,11 +88,13 @@ RoyuanKeyboardProfile RoyuanKeyboardProfile::GK68HEPro()
     return(profile);
 }
 
-RoyuanKeyboardController::RoyuanKeyboardController(hid_device* dev_handle, char* path, const RoyuanKeyboardProfile& profile)
+RoyuanKeyboardController::RoyuanKeyboardController(hid_device* dev_handle, char* path, const RoyuanKeyboardProfile& profile, bool wireless_receiver, const std::string& stable_serial)
 {
     dev                 = dev_handle;
     location            = path;
     this->profile       = profile;
+    is_wireless_receiver = wireless_receiver;
+    this->stable_serial = stable_serial;
     valid               = false;
 
     current_mode        = 0x01;
@@ -153,6 +155,11 @@ std::string RoyuanKeyboardController::GetDeviceName()
 
 std::string RoyuanKeyboardController::GetSerial()
 {
+    if(!stable_serial.empty())
+    {
+        return(stable_serial);
+    }
+
     wchar_t serial_string[ROYUAN_HID_MAX_STR] = { 0 };
 
     if(hid_get_serial_number_string(dev, serial_string, ROYUAN_HID_MAX_STR) != 0)
@@ -239,7 +246,7 @@ bool RoyuanKeyboardController::ReadState()
     request[1] = ROYUAN_COMMAND_GET_LED_PARAMS;
     request[8] = CalculateChecksum(&request[1], 7);
 
-    int result = hid_send_feature_report(dev, request, sizeof(request));
+    int result = SendFeatureReport(request, sizeof(request));
 
     if(result < 0)
     {
@@ -252,7 +259,7 @@ bool RoyuanKeyboardController::ReadState()
         std::this_thread::sleep_for(std::chrono::milliseconds(80));
 
         unsigned char response[ROYUAN_REPORT_LENGTH + 1] = { 0x00 };
-        result = hid_get_feature_report(dev, response, sizeof(response));
+        result = GetFeatureReport(response, sizeof(response));
 
         if(result > 8 && response[1] == ROYUAN_COMMAND_GET_LED_PARAMS)
         {
@@ -303,7 +310,7 @@ bool RoyuanKeyboardController::SendUpdate()
     buffer[8] = current_blue;
     buffer[9] = CalculateChecksum(&buffer[1], 8);
 
-    int result = hid_send_feature_report(dev, buffer, sizeof(buffer));
+    int result = SendFeatureReport(buffer, sizeof(buffer));
 
     if(result < 0)
     {
@@ -366,6 +373,29 @@ void RoyuanKeyboardController::SetColor(unsigned char red, unsigned char green, 
     SendUpdate();
 }
 
+void RoyuanKeyboardController::SetSideLight(unsigned char mode, unsigned char speed, unsigned char brightness, unsigned char option, unsigned char red, unsigned char green, unsigned char blue)
+{
+    /* The HE108 firmware exposes its two side strips as one independently
+     * configurable lighting unit.  Its packet layout mirrors SET_LEDPARAM,
+     * but uses command 0x08 (SET_SLEDPARAM). */
+    unsigned char buffer[ROYUAN_REPORT_LENGTH + 1] = { 0x00 };
+
+    buffer[1] = 0x08;
+    buffer[2] = mode;
+    buffer[3] = std::min<unsigned char>(speed, profile.speed_max);
+    buffer[4] = std::min<unsigned char>(brightness, profile.brightness_max);
+    buffer[5] = option;
+    buffer[6] = red;
+    buffer[7] = green;
+    buffer[8] = blue;
+    buffer[9] = CalculateChecksum(&buffer[1], 8);
+
+    if(SendFeatureReport(buffer, sizeof(buffer)) < 0)
+    {
+        LOG_ERROR("[ROYUAN]: SET_SLEDPARAM failed: %ls", hid_error(dev));
+    }
+}
+
 bool RoyuanKeyboardController::SendDirectColor()
 {
     unsigned char buffer[ROYUAN_REPORT_LENGTH + 1] = { 0x00 };
@@ -376,7 +406,7 @@ bool RoyuanKeyboardController::SendDirectColor()
     buffer[4] = current_blue;
     buffer[8] = CalculateChecksum(&buffer[1], 7);
 
-    int result = hid_send_feature_report(dev, buffer, sizeof(buffer));
+    int result = SendFeatureReport(buffer, sizeof(buffer));
 
     if(result < 0)
     {
@@ -391,7 +421,7 @@ bool RoyuanKeyboardController::SetUserPic(const unsigned char* slot_colors, unsi
 {
     static const unsigned int frame_sizes[ROYUAN_SKYLOONG_GK68HE_PRO_USERPIC_FRAMES] =
     {
-        56, 56, 56, 56, 56, 56, 48
+        56, 56, 56, 56, 56, 56, 42
     };
 
     static const unsigned char frame_length_lo[ROYUAN_SKYLOONG_GK68HE_PRO_USERPIC_FRAMES] =
@@ -423,7 +453,7 @@ bool RoyuanKeyboardController::SetUserPic(const unsigned char* slot_colors, unsi
 
         buffer[8] = CalculateChecksum(&buffer[1], 7);
 
-        int result = hid_send_feature_report(dev, buffer, sizeof(buffer));
+        int result = SendFeatureReport(buffer, sizeof(buffer));
 
         if(result < 0)
         {
@@ -433,4 +463,163 @@ bool RoyuanKeyboardController::SetUserPic(const unsigned char* slot_colors, unsi
     }
 
     return(true);
+}
+
+bool RoyuanKeyboardController::StartUserGif()
+{
+    /*
+     * EPOMAKER Driver v4 enters its on-device animation writer with a small
+     * SET_USERGIF command before it streams the seven payload pages per
+     * frame.  This is deliberately separate from SET_USERPIC: the latter
+     * commits a static layer to flash and is therefore not a frame transport.
+     */
+    unsigned char buffer[ROYUAN_REPORT_LENGTH + 1] = { 0x00 };
+
+    buffer[1] = ROYUAN_COMMAND_SET_USERGIF;
+    buffer[4] = 0x00;
+    buffer[8] = CalculateChecksum(&buffer[1], 7);
+
+    if(SendFeatureReport(buffer, sizeof(buffer)) < 0)
+    {
+        LOG_ERROR("[ROYUAN]: SET_USERGIF start failed: %ls", hid_error(dev));
+        return(false);
+    }
+
+    /* Matches the vendor driver's post-start settle window. */
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    return(true);
+}
+
+bool RoyuanKeyboardController::SetUserGifFrame(const unsigned char* slot_colors, unsigned char frame, unsigned char frame_count, unsigned short delay_ticks)
+{
+    static const unsigned int frame_sizes[ROYUAN_SKYLOONG_GK68HE_PRO_USERPIC_FRAMES] =
+    {
+        56, 56, 56, 56, 56, 56, 42
+    };
+
+    unsigned int offset = 0;
+
+    for(unsigned int packet = 0; packet < ROYUAN_SKYLOONG_GK68HE_PRO_USERPIC_FRAMES; packet++)
+    {
+        unsigned char buffer[ROYUAN_REPORT_LENGTH + 1] = { 0x00 };
+
+        buffer[1] = ROYUAN_COMMAND_SET_USERGIF;
+        buffer[2] = frame;
+        buffer[3] = static_cast<unsigned char>(packet);
+        buffer[4] = 0x01;
+        buffer[5] = frame_count;
+        buffer[6] = static_cast<unsigned char>(delay_ticks & 0xFF);
+        buffer[7] = static_cast<unsigned char>((delay_ticks >> 8) & 0xFF);
+        buffer[8] = CalculateChecksum(&buffer[1], 7);
+
+        std::memcpy(&buffer[9], &slot_colors[offset], frame_sizes[packet]);
+        offset += frame_sizes[packet];
+
+        if(SendFeatureReport(buffer, sizeof(buffer)) < 0)
+        {
+            LOG_ERROR("[ROYUAN]: SET_USERGIF frame failed: %ls", hid_error(dev));
+            return(false);
+        }
+
+        /* The stock driver leaves this inter-page guard in place as well. */
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    return(true);
+}
+
+int RoyuanKeyboardController::SendFeatureReport(const unsigned char* buffer, std::size_t length)
+{
+    if(is_wireless_receiver && !PrepareWirelessSend())
+    {
+        LOG_DEBUG("[ROYUAN]: 2.4G receiver is not ready to send a keyboard command");
+        return(-1);
+    }
+
+    return(hid_send_feature_report(dev, buffer, length));
+}
+
+int RoyuanKeyboardController::GetFeatureReport(unsigned char* buffer, std::size_t length)
+{
+    if(is_wireless_receiver && !PrepareWirelessRead())
+    {
+        LOG_DEBUG("[ROYUAN]: 2.4G receiver has no keyboard response ready");
+        return(-1);
+    }
+
+    return(hid_get_feature_report(dev, buffer, length));
+}
+
+bool RoyuanKeyboardController::QueryWirelessStatus(unsigned char* status, std::size_t length)
+{
+    unsigned char request[ROYUAN_REPORT_LENGTH + 1] = { 0x00 };
+    request[1] = 0xF7;
+
+    if(hid_send_feature_report(dev, request, sizeof(request)) < 0)
+    {
+        return(false);
+    }
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::memset(status, 0, length);
+    return(hid_get_feature_report(dev, status, length) >= 10);
+}
+
+bool RoyuanKeyboardController::PrepareWirelessSend()
+{
+    unsigned char status[ROYUAN_REPORT_LENGTH + 1] = { 0x00 };
+
+    for(unsigned int attempt = 0; attempt < 5; attempt++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+        if(!QueryWirelessStatus(status, sizeof(status)))
+        {
+            continue;
+        }
+
+        /* HIDAPI leaves the report id at byte zero.  The receiver status
+         * begins at byte one: 6=keyboard/both, 3=online (zero), 5=send. */
+        const unsigned char* payload = &status[1];
+        const bool keyboard_present = payload[6] == 0x01 || payload[6] == 0x03;
+
+        if(keyboard_present && payload[3] == 0x00 && payload[5] == 0x01)
+        {
+            unsigned char select_keyboard[ROYUAN_REPORT_LENGTH + 1] = { 0x00 };
+            select_keyboard[1] = 0xF6;
+            select_keyboard[2] = 0x0A;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            return(hid_send_feature_report(dev, select_keyboard, sizeof(select_keyboard)) >= 0);
+        }
+    }
+
+    return(false);
+}
+
+bool RoyuanKeyboardController::PrepareWirelessRead()
+{
+    unsigned char status[ROYUAN_REPORT_LENGTH + 1] = { 0x00 };
+
+    for(unsigned int attempt = 0; attempt < 5; attempt++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+
+        if(!QueryWirelessStatus(status, sizeof(status)))
+        {
+            continue;
+        }
+
+        const unsigned char* payload = &status[1];
+        const bool keyboard_present = payload[6] == 0x01 || payload[6] == 0x03;
+
+        if(keyboard_present && payload[0] == 0x01)
+        {
+            unsigned char read_keyboard[ROYUAN_REPORT_LENGTH + 1] = { 0x00 };
+            read_keyboard[1] = 0xFC;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            return(hid_send_feature_report(dev, read_keyboard, sizeof(read_keyboard)) >= 0);
+        }
+    }
+
+    return(false);
 }

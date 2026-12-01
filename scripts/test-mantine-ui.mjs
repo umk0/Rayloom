@@ -1,5 +1,5 @@
 // Real Electron acceptance for the default Mantine renderer.
-// Run after npm run build: node scripts/test-mantine-ui.mjs
+// Run after npm run build, or pass the path to a packaged Windows release.
 // Uses a new virtual runtime; never opens the user's profile or physical RGB devices.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,8 +8,14 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {setTimeout as delay} from 'node:timers/promises';
 import {connectRuntime} from '../desktop/runtime-client.mjs';
+import {verifyPackage} from '../shared/portable-release.mjs';
 
-const require = createRequire(import.meta.url), root = path.resolve(import.meta.dirname, '..');
+const require = createRequire(import.meta.url), project = path.resolve(import.meta.dirname, '..');
+const release = process.argv[2] ? path.resolve(process.argv[2]) : null;
+const manifest = release ? verifyPackage(release) : null;
+const root = release ? path.join(release, 'app') : project;
+const deviceScale = process.env.RAYLOOM_TEST_DEVICE_SCALE;
+if (deviceScale !== undefined) assert(['1', '1.25', '1.5', '2'].includes(deviceScale), 'Use a device scale of 1, 1.25, 1.5 or 2');
 function playwrightPath() {
   if (process.env.RAYLOOM_PLAYWRIGHT_MODULE) return process.env.RAYLOOM_PLAYWRIGHT_MODULE;
   try { return require.resolve('playwright'); } catch {}
@@ -26,10 +32,11 @@ function playwrightPath() {
 
 const {_electron} = require(playwrightPath());
 const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'rayloom-mantine-ui-'));
-const artifacts = path.join(root, 'artifacts', 'mantine-ui', new Date().toISOString().replace(/[:.]/g, '-'));
+const artifacts = path.join(project, 'artifacts', 'mantine-ui', new Date().toISOString().replace(/[:.]/g, '-'));
 fs.mkdirSync(artifacts, {recursive: true});
 const report = {started: new Date().toISOString(), runtime, artifacts, physicalHardwareTested: false, checks: [], rendererErrors: [], consoleErrors: []};
-let app, retiredApp, page, componentId, groupId, catalog;
+if (manifest) report.release = {path: release, version: manifest.version, files: manifest.files.length};
+let app, retiredApp, page, componentId, splitComponentId, groupId, catalog;
 const networkResources = new Map();
 const wait = async (name, read, timeout = 15000) => {
   const until = Date.now() + timeout; let last;
@@ -64,14 +71,24 @@ const assertVirtual = async () => { const state = await snapshot(); assert.equal
 try {
   await step('default Mantine renderer opens an isolated virtual agent', async () => {
     const env = {...process.env, RAYLOOM_MODE: 'virtual', RAYLOOM_USER_DATA: runtime};
-    for (const key of ['ELECTRON_RUN_AS_NODE', 'RAYLOOM_SCREENSHOT', 'RAYLOOM_LEGACY_UI', 'RAYLOOM_UI']) delete env[key];
-    const executablePath = process.platform === 'win32' ? path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe') : require(path.join(root, 'node_modules', 'electron'));
-    app = await _electron.launch({executablePath, args: [root], cwd: root, env, timeout: 60000});
+    for (const key of ['ELECTRON_RUN_AS_NODE', 'RAYLOOM_SCREENSHOT', 'RAYLOOM_LEGACY_UI', 'RAYLOOM_UI', 'LUMEN_UI']) delete env[key];
+    const executablePath = release ? path.join(release, 'electron', 'electron.exe') :
+      process.platform === 'win32' ? path.join(root, 'node_modules', 'electron', 'dist', 'electron.exe') : require(path.join(root, 'node_modules', 'electron'));
+    const flags = deviceScale ? [`--force-device-scale-factor=${deviceScale}`] : [];
+    app = await _electron.launch({executablePath, args: [root, ...flags], cwd: root, env, timeout: 60000});
     page = await app.firstWindow({timeout: 30000}); page.setDefaultTimeout(15000);
     page.on('pageerror', error => report.rendererErrors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') report.consoleErrors.push(message.text().slice(0, 1500)); });
     await page.waitForLoadState('domcontentloaded');
-    await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(1487, 1058));
+    const mainWindow = await app.browserWindow(page);
+    const size = await mainWindow.evaluate(window => ({bounds: window.getBounds(), minimum: window.getMinimumSize()}));
+    const area = await app.evaluate(({screen}, bounds) => screen.getDisplayMatching(bounds).workArea, size.bounds);
+    const dpr = await page.evaluate(() => devicePixelRatio);
+    report.windowAtLaunch = {...size, area, dpr};
+    assert(size.minimum[0] <= area.width && size.minimum[1] <= area.height, 'Minimum size exceeds the display work area');
+    assert(size.bounds.width <= area.width + 2 && size.bounds.height <= area.height + 2, 'Initial window exceeds the display work area');
+    if (deviceScale) assert(Math.abs(dpr - Number(deviceScale)) < 0.01, 'Renderer did not use the requested device scale');
+    else await mainWindow.evaluate(window => window.setContentSize(1487, 1058));
     // Resource Timing may be empty for file://. Observe actual network events and
     // reload the fresh profile before any user edits, so lazy-loading assertions
     // cannot pass merely because Chromium omitted local resources from timing.
@@ -178,9 +195,23 @@ try {
 
   await step('device and port names persist through normal UI save', async () => {
     await nav('Устройства'); await page.getByRole('heading', {name: 'Устройства', exact: true}).waitFor();
+    await page.getByRole('button', {name: 'Настройки устройства', exact: true}).click();
     const name = page.getByRole('textbox', {name: /^Название устройства /}).first(); await name.fill('Mantine тестовый контроллер');
     await page.getByRole('button', {name: 'Сохранить', exact: true}).click();
-    await wait('device alias persists', async () => Object.values((await studio()).layout.deviceAliases ?? {}).includes('Mantine тестовый контроллер'));
+    const beforeIdentify = await wait('device alias persists and lighting resumes after save', async () => {
+      const state = await studio();
+      return state.running && Object.values(state.layout.deviceAliases ?? {}).includes('Mantine тестовый контроллер') && state;
+    });
+    await page.getByRole('button', {name: /^Подсветить порт /}).first().click();
+    await page.getByText('Освещение восстановлено после проверки', {exact: true}).waitFor();
+    const afterIdentify = await studio();
+    assert.equal(afterIdentify.running, true);
+    assert.deepEqual(afterIdentify.current, beforeIdentify.current);
+    const layoutOpener = page.getByRole('button', {name: /^Макет порта /}).first();
+    const layoutDialog = page.getByRole('dialog', {name: /^Макет ·/});
+    await layoutOpener.click(); await layoutDialog.waitFor();
+    await page.keyboard.press('Escape'); await layoutDialog.waitFor({state: 'hidden'});
+    await wait('port card recovers focus after the layout dialog closes', () => layoutOpener.evaluate(button => button === document.activeElement));
     await page.getByRole('button', {name: /^Настроить порт /}).first().click();
     await page.getByRole('textbox', {name: 'Название компонента', exact: true}).fill('Mantine передние вентиляторы');
     componentId = await page.locator('.spatial-component.selected').getAttribute('data-component'); assert(componentId);
@@ -189,17 +220,48 @@ try {
     await screenshot('03-port-inspector');
   });
 
-  await step('groups explain validation and persist selected members', async () => {
-    await nav('Устройства'); await page.getByRole('button', {name: 'Группы', exact: true}).click();
+  await step('a group applies lighting to two separately configured components', async () => {
+    await page.getByRole('button', {name: 'Диапазоны LED и разделение цепочки', exact: true}).click();
+    await fill(page.getByRole('textbox', {name: 'Количество LED', exact: true}), 15);
+    await page.getByRole('button', {name: 'Отделить в новый компонент', exact: true}).click();
+    const newName = page.getByRole('textbox', {name: 'Название компонента', exact: true});
+    await wait('the split component is selected', async () => (await newName.inputValue()) === 'Новый вентилятор');
+    await newName.fill('Mantine боковая лента');
+    await page.getByRole('button', {name: 'Сохранить расположение', exact: true}).click();
+    const layout = await wait('the two LED ranges are saved', async () => {
+      const state = await studio();
+      return state.running && state.layout.components.some(item => item.name === 'Mantine боковая лента') && state.layout;
+    });
+    const split = layout.components.find(item => item.name === 'Mantine боковая лента');
+    const original = layout.components.find(item => item.id === componentId);
+    splitComponentId = split.id;
+    assert.deepEqual(split.points.map(point => point.led), Array.from({length: 15}, (_, i) => i));
+    assert.deepEqual(original.points.map(point => point.led), Array.from({length: 45}, (_, i) => i + 15));
+    await nav('Устройства');
+    await page.getByRole('button', {name: 'Настроить порт Mantine передние вентиляторы', exact: true}).click();
+    await nav('Устройства');
+    await page.getByRole('button', {name: 'Группы', exact: true}).click();
     await page.getByRole('textbox', {name: 'Название группы', exact: true}).fill('Mantine корпус');
     await page.getByRole('button', {name: 'Сохранить группу', exact: true}).click();
     await page.getByText('Отметьте хотя бы одно устройство или порт.', {exact: true}).waitFor();
     await toggle(page, 'Добавить в группу: Mantine передние вентиляторы', 'checkbox');
+    await toggle(page, 'Добавить в группу: Mantine боковая лента', 'checkbox');
     await page.getByRole('button', {name: 'Сохранить группу', exact: true}).click();
-    groupId = (await wait('saved group contains selected port', async () => (await studio()).layout.groups.find(group => group.name === 'Mantine корпус' && group.members.includes(componentId)))).id;
+    const group = await wait('named group is saved', async () => (await studio()).layout.groups.find(group => group.name === 'Mantine корпус'));
+    assert.deepEqual([...group.members].sort(), [componentId, splitComponentId].sort());
+    groupId = group.id;
     await screenshot('04-groups');
     await page.getByRole('button', {name: 'Назначить эффект', exact: true}).click(); await page.getByRole('heading', {name: 'Мой стол', exact: true}).waitFor();
     assert.equal(await page.getByRole('combobox', {name: 'Группа подсветки', exact: true}).inputValue(), 'Mantine корпус');
+    await page.getByRole('button', {name: 'Применить', exact: true}).click();
+    await wait('named group receives the applied effect', async () => {
+      const state = await studio();
+      return state.running && state.current.group === groupId && state.metrics.frames > 0;
+    });
+    await wait('both ranges receive color', async () => {
+      const colors = (await snapshot()).devices[0].colors;
+      return [split, original].every(component => component.points.some(point => colors[point.led] !== 0));
+    });
   });
 
   await step('fullscreen is monitor fullscreen with one complete editable inspector', async () => {
@@ -219,6 +281,15 @@ try {
     await screenshot('05-fullscreen-3d');
   });
 
+  await step('layout dialog returns focus to the fullscreen port inspector', async () => {
+    const opener = portInspector().getByRole('button', {name: 'Выбрать или создать макет', exact: true});
+    const editor = page.getByRole('dialog', {name: /^Макет ·/});
+    await opener.click(); await editor.waitFor();
+    await page.keyboard.press('Escape'); await editor.waitFor({state: 'hidden'});
+    await wait('fullscreen port inspector recovers focus', () => opener.evaluate(button => button === document.activeElement));
+    assert.equal((await windowState()).fullscreen, true);
+  });
+
   await step('calibration modal owns focus and Escape without closing fullscreen', async () => {
     await portInspector().getByRole('button', {name: 'Калибровать цвета', exact: true}).click();
     const wizard = page.getByRole('dialog', {name: 'Настроим цвета', exact: true}); await wizard.waitFor();
@@ -231,6 +302,13 @@ try {
     assert.equal(await page.evaluate(() => window.rayloom.studio('calibration.state')), null);
     await fullscreen().getByRole('button', {name: 'Закрыть большой редактор', exact: true}).click(); await fullscreen().waitFor({state: 'hidden'});
     await wait('monitor fullscreen exits', async () => !(await windowState()).fullscreen);
+    if (process.platform === 'win32') {
+      const mainWindow = await app.browserWindow(page);
+      await wait('normal minimum size is restored', async () => {
+        const minimum = await mainWindow.evaluate(window => window.getMinimumSize());
+        return minimum.every((value, index) => value === report.windowAtLaunch.minimum[index]);
+      });
+    }
   });
 
   await step('scene save and reload preserve the configured group', async () => {
@@ -317,6 +395,6 @@ try {
   if (app) await app.close().catch(error => { report.cleanupError = error.message; process.exitCode = 1; });
   if (retiredApp) await retiredApp.close().catch(error => { report.cleanupError = error.message; process.exitCode = 1; });
   report.finished = new Date().toISOString(); fs.writeFileSync(path.join(artifacts, 'report.json'), JSON.stringify(report, null, 2));
-  fs.writeFileSync(path.join(root, 'artifacts', 'mantine-ui', 'latest.json'), JSON.stringify(report, null, 2));
+  fs.writeFileSync(path.join(project, 'artifacts', 'mantine-ui', 'latest.json'), JSON.stringify(report, null, 2));
   console.log('Mantine UI report:', path.join(artifacts, 'report.json'));
 }

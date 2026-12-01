@@ -192,7 +192,7 @@ void PluginManager::AddPlugin(const filesystem::path& path, bool is_system)
     /*-----------------------------------------------------*\
     | Remove this plugin if it is on the remove list        |
     \*-----------------------------------------------------*/
-    if(plugin_settings.contains("plugins_remove"))
+    if(!qEnvironmentVariableIsSet("RAYLOOM_CORE_PIPE") && plugin_settings.contains("plugins_remove"))
     {
         for(std::size_t plugin_remove_idx = 0; plugin_remove_idx < plugin_settings["plugins_remove"].size(); plugin_remove_idx++)
         {

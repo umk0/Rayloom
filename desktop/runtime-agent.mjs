@@ -7,6 +7,7 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import {CoreClient} from './core-client.mjs';
+import {providerFile,providerStatus,bundledProviderStatus} from '../shared/sensor-provider.mjs';
 import {StudioService} from './studio-service.mjs';
 import {GameEvents} from './game-events.mjs';
 import {pipePath,receiveLines,authenticated,isLoopbackAddress} from './runtime-wire.mjs';
@@ -25,9 +26,16 @@ let mode=arg('--mode',settings.mode);if(!['hardware','virtual'].includes(mode))m
 const instanceSuffix=createHash('sha256').update(dataDir.toLowerCase()).digest('hex').slice(0,24);
 const descriptor={version:2,transport:'tcp-loopback',pipe:'rayloom-runtime-'+instanceSuffix,token:randomBytes(32).toString('hex'),pid:process.pid,root};
 let core,studio,games,ready=false,restoring=false,error=null,changing=false,shuttingDown=false,canvasOwner=null,canvasSequence=0,canvasEpoch=0,outputEpoch=0,coreEpoch=0,pendingCalibration=null;
-const clients=new Set();
-function emit(event,value){for(const socket of clients)if(!socket.destroyed&&socket.writableLength<1024*1024)socket.write(JSON.stringify({event,value})+'\n');}
-function attachStudio(){studio=new StudioService(root,path.join(dataDir,mode),()=>core);games=new GameEvents(studio);studio.onFrame=frame=>emit('preview',frame);studio.onCalibrationEnd=value=>{emit('calibration.end',value);const owner=canvasOwner;if(owner?.calibration===value.session){owner.calibration=null;void resumeCanvas(owner).catch(()=>{});}};}
+const clients=new Set(),previewClients=new Set();
+function emit(event,value,recipients=clients){
+ let message;
+ for(const socket of recipients){
+  if(!socket.destroyed&&socket.writableLength<1024*1024)socket.write(message??=JSON.stringify({event,value})+'\n');
+ }
+}
+const sendPreview=frame=>emit('preview',frame,previewClients);
+function updatePreview(){if(studio)studio.onFrame=previewClients.size?sendPreview:undefined;}
+function attachStudio(){studio=new StudioService(root,path.join(dataDir,mode),()=>core);games=new GameEvents(studio);updatePreview();studio.onCalibrationEnd=value=>{emit('calibration.end',value);const owner=canvasOwner;if(owner?.calibration===value.session){owner.calibration=null;void resumeCanvas(owner).catch(()=>{});}};}
 function state(){return {...studio.state(),generation:studio.generation,mode,gameService:games.state()};}
 function remember(value){write('playback-'+mode,{...value,savedAt:new Date().toISOString()});}
 const idleCanvas=()=>({running:false,output:false});
@@ -97,9 +105,10 @@ async function startupSetting(enabled){
  }});
 }
 const coreReads=new Set(['status','devices.list','plugins.list','hardware.status','diagnostics','profiles.list']);
-const coreCalls=new Set([...coreReads,'plugin.rpc','plugin.profile.get','plugin.profile.set','profiles.save-effects','devices.prepare','devices.restore','devices.frame','devices.flush']);
+const coreCalls=new Set([...coreReads,'plugin.rpc','plugin.profile.get','plugin.profile.set','profiles.save-effects','devices.prepare','devices.restore','devices.frame','devices.flush','devices.animation.upload']);
 async function handle(socket,method,args={}){
- if(method==='hello')return {pid:process.pid,mode,ready:ready&&!restoring,transport:descriptor.transport};
+ if(method==='hello')return {pid:process.pid,mode,ready:ready&&!restoring,transport:descriptor.transport,protectedRuntime:process.env.RAYLOOM_PROTECTED_RUNTIME==='1'};
+ if(method==='sensor-provider.status')return bundledProviderStatus(root)??providerStatus(path.join(root,'core','release',providerFile));
  if(method==='snapshot')return error?{mode,error,devices:[],plugins:[]}:!ready||restoring?{starting:true,mode,devices:[],plugins:[]}:{mode,status:await core.call('status'),devices:await core.call('devices.list'),plugins:await core.call('plugins.list')};
  if(method==='runtime.state')return {pid:process.pid,corePid:core.child?.pid,ready:ready&&!restoring,error,mode,settings,memory:process.memoryUsage(),htmlRenderer:!!canvasOwner,canvasPid:canvasOwner?.child?.pid,engine:'Rayloom Engine',restoresLastProfile:true};
  if(method==='runtime.settings'){if(typeof args.settings?.autoStart==='boolean')await startupSetting(args.settings.autoStart);return handle(socket,'runtime.state');}
@@ -111,7 +120,7 @@ async function handle(socket,method,args={}){
   const mutation=args.method==='plugin.profile.set'||(args.method==='plugin.rpc'&&!['catalog','scene.get','scene.validate','audio.status','config.get','gradient.read','screens','shaders','shader.read','diagnostics','blendModes','globals.get'].includes(args.params?.request?.method)),operation=mutation?++outputEpoch:outputEpoch;
   const result=await core.call(args.method,args.params);if(mutation)await rememberNative(operation);return result;
  }
- if(method==='canvas.register'){const owner=canvasOwner;if(!owner||owner.socket||!authenticated(args.token,owner.token))throw Error('HTML-движок не ожидался');owner.socket=socket;socket.canvasOwner=owner;return state();}
+ if(method==='canvas.register'){const owner=canvasOwner;if(!owner||owner.socket||!authenticated(args.token,owner.token))throw Error('HTML-движок не ожидался');owner.socket=socket;socket.canvasOwner=owner;if(previewClients.delete(socket))updatePreview();return state();}
  if(method==='canvas.reply'){const owner=socket.canvasOwner;if(!owner||socket!==owner.socket)throw Error('Неверный HTML-движок');const p=owner.waiters.get(args.id);if(p){clearTimeout(p.timer);owner.waiters.delete(args.id);args.error?p.reject(Error(args.error)):p.resolve(args.result);}return true;}
  if(method==='canvas.telemetry'){if(socket!==canvasOwner?.socket)return false;canvasOwner.state=args;return true;}
  if(method==='canvas.frame'){if(socket!==canvasOwner?.socket)return {accepted:false};return studio.submitCanvasFrame({...args,rgba:Buffer.from(args.rgba,'base64')});}
@@ -175,7 +184,14 @@ async function handle(socket,method,args={}){
  if(m==='game.stop'){const result=await games.stop();remember({...read('playback-'+mode,{}),game:result});return result;}
  if(m==='game.demo')return games.accept(a.event);
  if(m==='game.config')return games.config();
- if(m==='mode'){
+ // Reload the hardware core in its existing agent so that its access rights
+ // and saved playback survive installing the optional sensor provider.
+ if(m==='sensor-provider.reload'){
+  if(mode!=='hardware')return {mode};
+  if(changing||pendingCalibration||studio.calibration)throw Error('Завершите калибровку или смену режима и повторите подключение.');
+  a.mode=mode;
+ }
+ if(m==='mode'||m==='sensor-provider.reload'){
   if(!['hardware','virtual'].includes(a.mode)||changing)throw Error('Нельзя сменить режим');changing=true;outputEpoch++;coreEpoch++;ready=false;restoring=true;try{await stopCanvas();await studio.stop();await games.stop();await core.stop();mode=a.mode;settings.mode=mode;write('app-settings',settings);attachStudio();void startCore();return {mode};}finally{changing=false;}
  }
  throw Error('Неизвестная команда студии');
@@ -185,11 +201,11 @@ const server=net.createServer(socket=>{
  if(!isLoopbackAddress(socket.remoteAddress)||connections.size>=64||unauthenticated>=16){socket.destroy();return;}
  connections.add(socket);unauthenticated++;socket.setNoDelay(true);let authorized=false,inflight=0,allowance=512,lastRefill=Date.now();
  const authenticationDeadline=setTimeout(()=>socket.destroy(),2500);authenticationDeadline.unref();
- socket.on('error',()=>{});socket.on('close',()=>{clearTimeout(authenticationDeadline);connections.delete(socket);if(!authorized)unauthenticated--;clients.delete(socket);const owner=socket.canvasOwner;if(owner?.socket===socket){owner.socket=null;for(const p of owner.waiters.values()){clearTimeout(p.timer);p.reject(Error('HTML-движок отключился'));}owner.waiters.clear();}});
+ socket.on('error',()=>{});socket.on('close',()=>{clearTimeout(authenticationDeadline);connections.delete(socket);if(!authorized)unauthenticated--;clients.delete(socket);if(previewClients.delete(socket))updatePreview();const owner=socket.canvasOwner;if(owner?.socket===socket){owner.socket=null;for(const p of owner.waiters.values()){clearTimeout(p.timer);p.reject(Error('HTML-движок отключился'));}owner.waiters.clear();}});
  const reply=value=>{if(!socket.destroyed){if(socket.writableLength>2*1024*1024)socket.destroy();else socket.write(JSON.stringify(value)+'\n');}};
  receiveLines(socket,message=>{
   if(!message||!Number.isSafeInteger(message.id)||message.id<1||typeof message.method!=='string'||message.method.length>80||!authenticated(message.token,descriptor.token)){socket.destroy();return;}
-  if(!authorized){if(message.method!=='hello'){socket.destroy();return;}authorized=true;unauthenticated--;clearTimeout(authenticationDeadline);clients.add(socket);}
+  if(!authorized){if(message.method!=='hello'){socket.destroy();return;}authorized=true;unauthenticated--;clearTimeout(authenticationDeadline);clients.add(socket);previewClients.add(socket);updatePreview();}
   const now=Date.now();allowance=Math.min(512,allowance+(now-lastRefill)*.512);lastRefill=now;
   if(inflight>=64||allowance<1){socket.destroy();return;}allowance--;inflight++;
   void handle(socket,message.method,message.args).then(result=>reply({id:message.id,result}),e=>reply({id:message.id,error:String(e.message).slice(0,1500)})).finally(()=>inflight--);

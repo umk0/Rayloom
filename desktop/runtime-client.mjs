@@ -6,16 +6,33 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {RuntimeConnection} from './runtime-wire.mjs';
 
 export function nodeExecutable(root){
- const choices=[process.env.RAYLOOM_NODE??process.env.LUMEN_NODE,path.join(root,'runtime','node','node.exe'),process.platform==='win32'?'C:/Program Files/nodejs/node.exe':process.execPath];
+ const explicit=process.env.RAYLOOM_NODE??process.env.LUMEN_NODE;
+ const choices=process.platform==='win32'
+  ? [explicit,path.join(root,'runtime','node','node.exe'),'C:/Program Files/nodejs/node.exe']
+  : [explicit,process.execPath,...(process.env.PATH??'').split(path.delimiter).filter(path.isAbsolute).map(dir=>path.join(dir,'node'))];
  const file=choices.find(p=>p&&fs.existsSync(p)&&!path.basename(p).toLowerCase().includes('electron'));if(!file)throw Error('Не найден Node runtime для фонового движка. Выполните scripts/build-launcher.ps1.');return file;
 }
-export async function connectRuntime(root,dataDir,mode,{launch=true}={}){
+export async function connectRuntime(root,dataDir,mode,{launch=true,previousPid}={}){
  const descriptorFile=path.join(dataDir,'runtime.json');
- const attempt=async()=>{try{const d=JSON.parse(fs.readFileSync(descriptorFile,'utf8'));return await new RuntimeConnection().connect(d);}catch{return null;}};
+ const attempt=async()=>{try{const d=JSON.parse(fs.readFileSync(descriptorFile,'utf8'));if(previousPid&&d.pid===previousPid)return null;return await new RuntimeConnection().connect(d);}catch{return null;}};
  let client=await attempt();if(client||!launch){if(!client)throw Error('Фоновый движок не запущен');return client;}
  fs.mkdirSync(dataDir,{recursive:true});let settings={};try{settings=JSON.parse(fs.readFileSync(path.join(dataDir,'app-settings.json'),'utf8'));}catch{}
- if(process.platform==='win32'&&mode==='hardware'&&settings.autoStart&&settings.elevatedStartup&&/^(?:Rayloom|LumenRGB)-Agent-[0-9a-f]{24}$/.test(settings.startupTaskName??'')){
-  try{await promisify(execFile)('schtasks.exe',['/Run','/TN',settings.startupTaskName],{windowsHide:true,timeout:10000});}
+ const system=process.platform==='win32'?path.join(process.env.WINDIR,'System32'):null;
+ let approvedTask=null;
+ if(system&&mode==='hardware'&&settings.autoStart&&settings.elevatedStartup){
+  const powershell=path.join(system,'WindowsPowerShell/v1.0/powershell.exe');
+  const script=path.join(root,'scripts/check-protected-startup.ps1');
+  try{
+   const {stdout}=await promisify(execFile)(powershell,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,
+    '-DataDir',dataDir,'-AppRoot',root],{encoding:'utf8',windowsHide:true,timeout:10000});
+   const result=JSON.parse(stdout);
+   if(result.ready&&/^Rayloom-Agent-[a-f0-9]{24}$/.test(result.taskName))approvedTask=result.taskName;
+  }catch{
+   // A missing or unreadable approval leaves the ordinary agent available.
+  }
+ }
+ if(approvedTask){
+  try{await promisify(execFile)(path.join(system,'schtasks.exe'),['/Run','/TN',approvedTask],{windowsHide:true,timeout:10000});}
   catch{throw Error('Не удалось запустить настроенную задачу Rayloom. Проверьте автозапуск Windows или запустите фоновый агент с правами администратора.');}
  }else if(process.platform==='win32'){
   // Electron on Windows retains its process while a directly spawned Node

@@ -2,16 +2,23 @@
 setlocal
 cd /d "%~dp0.."
 set "LUMEN_ROOT=%CD%"
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" x64
+call "%~dp0native-build-env.cmd"
 if errorlevel 1 exit /b %errorlevel%
-set "PATH=%LUMEN_ROOT%\tooling\qt\msvc2022_64\bin;%LUMEN_ROOT%\tooling\jom;%PATH%"
-set "LIB=%LUMEN_ROOT%\tooling\netfx;%LIB%"
+if /I "%~1"=="hardware-sync" (
+    node scripts\compile-launcher.mjs plugins\hardware-sync\RayloomSensorHost.cs core\release\Rayloom-Sensors.exe --sensor-host
+    if errorlevel 1 exit /b 1
+)
 cd /d "%LUMEN_ROOT%\plugins\%~1"
 if errorlevel 1 exit /b 1
 if /I "%~2"=="--incremental" goto compile
 qmake CONFIG-=debug_and_release CONFIG+=release
 if errorlevel 1 exit /b %errorlevel%
 :compile
+rem Regenerate cached Qt resources when switching to SOURCE_DATE_EPOCH builds.
+if /I "%~1"=="hardware-sync" (
+    jom compiler_rcc_clean
+    if errorlevel 1 exit /b 1
+)
 jom prebuild_json_target
 if errorlevel 1 exit /b %errorlevel%
 rem Generate Qt metadata after JSON, before parallel compilation.

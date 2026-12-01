@@ -1,0 +1,102 @@
+:root {
+  color-scheme: dark;
+  font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+  color: #f6f4ed;
+  background: #141519;
+}
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+
+body {
+  display: grid;
+  align-items: center;
+  min-height: 100vh;
+  padding: 24px 32px;
+  margin: 0;
+  background: radial-gradient(ellipse at 50% -15%, #2b2e2c, #141519 72%);
+  -webkit-app-region: drag;
+}
+
+.brand { display: grid; justify-items: center; gap: 10px; margin-bottom: 30px }
+.mark {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  border-radius: 21px;
+  box-shadow: 0 11px 26px #07080966;
+}
+.mark img { display: block; width: 100%; height: 100% }
+.mark i {
+  position: absolute;
+  left: 13.65%;
+  top: 40.18%;
+  width: 48.5%;
+  height: 3.9%;
+  border-radius: 0 999px 999px 0;
+  background: linear-gradient(90deg, #dbff69, #74f3cc, #78a8ff, #e7a0ff, #ffb47e, #dbff69);
+  background-size: 320% 100%;
+  animation: spectrum 3.6s linear infinite;
+}
+.wordmark { font-size: 29px; font-weight: 650; letter-spacing: -.055em }
+
+#status { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px }
+h1 { margin: 0; color: #c7cbc5; font-size: 13px; font-weight: 550 }
+#amount { flex: none; color: #9fa79e; font-size: 12px; font-variant-numeric: tabular-nums }
+progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  overflow: hidden;
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  background: #323632;
+}
+progress::-webkit-progress-bar { background: #323632 }
+progress::-webkit-progress-value { background: #dbff69; border-radius: 2px; transition: width 120ms linear }
+progress:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(90deg, transparent, #dbff69, #83e8cc, transparent) no-repeat, #323632;
+  background-size: 38% 100%, 100% 100%;
+  animation: loading 1.7s ease-in-out infinite;
+}
+#problem h1, body.error h1 { color: #ffbbad }
+body.error .brand { margin-bottom: 16px }
+body.error .mark { width: 54px; height: 54px; border-radius: 14px }
+body.error .wordmark { font-size: 23px }
+#detail {
+  max-height: 42px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 0 0 14px;
+  color: #b9beb9;
+  font-size: 12px;
+  -webkit-app-region: no-drag;
+}
+.actions { display: flex; justify-content: flex-end; gap: 8px }
+button {
+  border: 1px solid #414842;
+  border-radius: 8px;
+  padding: 6px 14px;
+  color: #f6f4ed;
+  background: #272c29;
+  font: inherit;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+button:hover { background: #353d36 }
+button:focus-visible { outline: 2px solid #dbff69; outline-offset: 3px }
+#retry { background: #dbff69; color: #1c2714; border-color: #dbff69 }
+#retry:hover { background: #e7ffa2 }
+
+@keyframes spectrum { to { background-position: 146% 0 } }
+@keyframes loading {
+  from { background-position: -65% 0, 0 0 }
+  to { background-position: 165% 0, 0 0 }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark i, progress:indeterminate::-webkit-progress-bar { animation: none }
+  progress::-webkit-progress-value { transition: none }
+  progress:indeterminate::-webkit-progress-bar { background-position: center }
+}

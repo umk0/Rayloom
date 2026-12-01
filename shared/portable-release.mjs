@@ -4,13 +4,9 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {validateRendererState} from './build-retention.mjs';
-
-const pluginFiles=Object.freeze({
- effects:'OpenRGBEffectsPlugin.dll',scheduler:'OpenRGBSchedulerPlugin.dll',
- 'http-hook':'OpenRGBHttpHookPlugin.dll','hardware-sync':'OpenRGBHardwareSyncPlugin.dll',
- e131:'OpenRGBE131ReceiverPlugin.dll','visual-map':'OpenRGBVisualMapPlugin.dll',
- skin:'OpenRGBSkinPlugin.dll'
-});
+import {providerRelativePath,providerDigest} from './sensor-provider.mjs';
+import {nativePluginFiles} from './native-plugin-files.mjs';
+import {resolveReleasePaths} from './release-paths.mjs';
 const safeName=name=>typeof name==='string'&&name.length>0&&name.length<240&&!/[\\/\0<>:"|?*]/.test(name)&&name!=='.'&&name!=='..'&&!/[ .]$/.test(name);
 const exists=file=>{try{fs.lstatSync(file);return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}};
 
@@ -45,9 +41,10 @@ function copy(root,stage,source,destination=source,previous){
  assertSafeTree(from);
  const transfer=(input,output,relative)=>{
   const stat=fs.lstatSync(input);
+  if(relative==='app/core/release/vc_redist.x64.exe')return;
+  if(source==='core/release'&&relative.toLowerCase()==='app/core/release/lhwm-wrapper.dll')return;
   if(relative==='app/core/release/LumenRGB-Core.exe'||relative==='app/plugins/effects/release/RayloomEffectsPlugin.dll')return;
   if(stat.isDirectory()){
-   fs.mkdirSync(output,{recursive:true});
    for(const name of fs.readdirSync(input))transfer(path.join(input,name),path.join(output,name),`${relative}/${name}`);
   }else{
    fs.mkdirSync(path.dirname(output),{recursive:true});
@@ -59,6 +56,11 @@ function copy(root,stage,source,destination=source,previous){
   }
  };
  transfer(from,to,destination);
+}
+
+function hasEmptyDirectories(directory){
+ return fs.readdirSync(directory,{recursive:true,withFileTypes:true}).some(entry=>
+  entry.isDirectory()&&fs.readdirSync(path.join(entry.parentPath,entry.name)).length===0);
 }
 
 function filesIn(directory){
@@ -80,11 +82,17 @@ function filesIn(directory){
  visit('');return result.sort((a,b)=>a.path.localeCompare(b.path,'en'));
 }
 
-function verifyPackage(directory){
+function verifyPackage(directory,{installed=false}={}){
  const file=path.join(directory,'release.json');
  const manifest=JSON.parse(fs.readFileSync(file,'utf8'));
  if(manifest.schemaVersion!==1||!Array.isArray(manifest.files)||!/^\d+\.\d+\.\d+/.test(manifest.version))throw Error('Invalid release manifest');
- const actual=filesIn(directory).filter(item=>item.path!=='release.json');
+ const optional=installed&&!manifest.files.some(item=>item.path===providerRelativePath);
+ // Chromium can leave this diagnostic beside electron.exe on older installs.
+ // It is never a substitute for a file listed in the manifest.
+ const legacyLog=installed&&!manifest.files.some(item=>item.path.toLowerCase()==='electron/debug.log');
+ const actual=filesIn(directory).filter(item=>item.path!=='release.json'&&
+  !(legacyLog&&item.path.toLowerCase()==='electron/debug.log')&&
+  !(optional&&item.path===providerRelativePath&&item.sha256===providerDigest));
  if(JSON.stringify(actual)!==JSON.stringify(manifest.files))throw Error('Release package manifest mismatch');
  return manifest;
 }
@@ -102,11 +110,19 @@ function currentRendererInputs(root){
  });
 }
 
-function requiredInputs(root){
+function requiredInputs(root,windowsSensors){
+ if(!exists(path.join(root,'core/release/Rayloom-Sensors.exe')))throw Error('Build Hardware Sync before packaging Rayloom-Sensors.exe.');
  const listed=[
   ['node_modules/electron/dist','electron'],
+  ['docs/HARDWARE-SYNC-WINDOWS.md','HARDWARE-SYNC-WINDOWS.md'],
   ['desktop','app/desktop'],['shared','app/shared'],...currentRendererInputs(root),
   ['core/release','app/core/release'],['core/LICENSE','app/core/LICENSE'],
+  ['core/dependencies/hueplusplus-1.2.0/LICENSE','app/core/licenses/hueplusplus-LGPL-3.0.txt'],
+  ['licenses/native','app/core/licenses'],
+  ['tooling/qt/msvc2022_64/sbom/qtbase-6.8.3.spdx','app/core/licenses/qtbase-6.8.3.spdx'],
+  ['tooling/qt/msvc2022_64/sbom/qt5compat-6.8.3.spdx','app/core/licenses/qt5compat-6.8.3.spdx'],
+  ['plugins/e131/dependencies/libe131/LICENSE','app/plugins/e131/licenses/libe131-Apache-2.0.txt'],
+  ['plugins/e131/debian/copyright','app/plugins/e131/COPYRIGHT.txt'],
   ['data/device-catalog.json','app/data/device-catalog.json'],
   ['sdk/runtime.mjs','app/sdk/runtime.mjs'],
   ['sdk/examples/reactor/manifest.json','app/sdk/examples/reactor/manifest.json'],
@@ -116,23 +132,34 @@ function requiredInputs(root){
   ['runtime/node/LICENSE','app/runtime/node/LICENSE'],
   ['scripts/start-elevated-agent.ps1','app/scripts/start-elevated-agent.ps1'],
   ['scripts/register-background-task.ps1','app/scripts/register-background-task.ps1'],
+  ['scripts/protected-runtime.ps1','app/scripts/protected-runtime.ps1'],
+  ['scripts/check-protected-startup.ps1','app/scripts/check-protected-startup.ps1'],
+  ['scripts/run-protected-agent.ps1','app/scripts/run-protected-agent.ps1'],
   ['scripts/prepare-uninstall.ps1','app/scripts/prepare-uninstall.ps1'],
-  ['scripts/migrate-startup-task.ps1','app/scripts/migrate-startup-task.ps1'],
+  ['scripts/migrate-basic-startup.ps1','app/scripts/migrate-basic-startup.ps1'],
   ['scripts/stop-background-runtime.mjs','app/scripts/stop-background-runtime.mjs'],
   ['package.json','app/package.json'],['LICENSE','app/LICENSE']
  ];
- for(const [directory,name] of Object.entries(pluginFiles)){
+ if(windowsSensors){
+  for(const [name,sha256] of Object.entries(windowsSensors.files)){
+   if(!safeName(name)||!name.endsWith('.dll'))throw Error('Invalid managed sensor filename');
+   const input='runtime/sensors/'+name;
+   if(createHash('sha256').update(fs.readFileSync(path.join(root,input))).digest('hex')!==sha256)throw Error('Managed sensor assembly checksum mismatch: '+name);
+   listed.push([input,'app/core/release/'+name]);
+  }
+  listed.push(['runtime/sensors/lhwm-wrapper.dll',providerRelativePath]);
+ }
+ for(const [directory,name] of Object.entries(nativePluginFiles)){
   const source=directory==='effects'&&exists(path.join(root,'plugins/effects/release/RayloomEffectsPlugin.dll'))?'RayloomEffectsPlugin.dll':name;
   listed.push([`plugins/${directory}/release/${source}`,`app/plugins/${directory}/release/${name}`]);
-  if(exists(path.join(root,'plugins',directory,'LICENSE')))listed.push([`plugins/${directory}/LICENSE`,`app/plugins/${directory}/LICENSE`]);
+  listed.push([`plugins/${directory}/LICENSE`,`app/plugins/${directory}/LICENSE`]);
  }
  const brand=path.join(root,'public','brand');
  for(const name of fs.readdirSync(brand).filter(name=>name.startsWith('rayloom-')||name==='rayloom.ico'||name==='rayloom.icns'))listed.push([`public/brand/${name}`,`app/public/brand/${name}`]);
  return listed;
 }
 
-function assertOutputRoot(root,history){
- const expected=path.join(root,'release-history');
+function assertOutputRoot(expected,history){
  if(path.resolve(history)!==expected)throw Error('Release output must stay inside project release-history');
  if(exists(history)){
   if(!fs.lstatSync(history).isDirectory())throw Error('Release history is not a directory');
@@ -141,38 +168,50 @@ function assertOutputRoot(root,history){
  }
 }
 
-export function buildPortableRelease(root,{compile,history=path.join(path.resolve(root),'release-history')}={}){
- root=path.resolve(root);history=path.resolve(history);
+export function buildPortableRelease(root,{compile,history,redistRoot}={}){
+ root=path.resolve(root);
  if(process.platform!=='win32')throw Error('Portable package builder currently supports Windows only');
  if(!fs.lstatSync(root).isDirectory())throw Error('Release project root must be a real directory');
- assertOutputRoot(root,history);
- const metadata=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
- if(!/^\d+\.\d+\.\d+/.test(metadata.version))throw Error('Invalid package version');
+ const paths=resolveReleasePaths(root);
+ history=path.resolve(history??paths.history);
+ assertOutputRoot(paths.history,history);
+ const version=paths.version;
  const stage=path.join(history,'.next'),retired=path.join(history,'.retired');
  if(exists(stage)||exists(retired))throw Error('Unresolved release transaction; inspect it before building again');
  fs.mkdirSync(history,{recursive:true});fs.mkdirSync(stage);
  let staged=true;
  try{
   const reusable=path.join(history,'current');
-  for(const [source,destination] of requiredInputs(root))copy(root,stage,source,destination,exists(reusable)?reusable:null);
+  const {windowsCrt,windowsSensors}=JSON.parse(fs.readFileSync(path.join(root,'docs/sources.lock.json'),'utf8'));
+  for(const [source,destination] of requiredInputs(root,windowsSensors))copy(root,stage,source,destination,exists(reusable)?reusable:null);
+  const redistributables=redistRoot ?? process.env.RAYLOOM_VC_REDIST ?? path.join(process.env['ProgramFiles(x86)'],'Microsoft Visual Studio/2022/BuildTools/VC/Redist/MSVC');
+  const crtRoot=path.join(redistributables,windowsCrt.directory);
+  for(const [name,expected] of Object.entries(windowsCrt.files)){
+   if(!safeName(name))throw Error('Invalid Visual C++ runtime filename');
+   const bytes=fs.readFileSync(path.join(crtRoot,name));
+   if(createHash('sha256').update(bytes).digest('hex')!==expected)throw Error(`Visual C++ runtime checksum mismatch: ${name}`);
+   const target=path.join(stage,'app/core/release',name);
+   // A predeployed DLL can share a hard link with the previous package.
+   if(exists(target))fs.unlinkSync(target);
+   fs.writeFileSync(target,bytes,{flag:'wx'});
+  }
   if(!exists(path.join(stage,'app','core','release','Rayloom-Core.exe')))throw Error('Rayloom native core is missing');
-  fs.writeFileSync(path.join(stage,'app','portable-release.json'),JSON.stringify({schemaVersion:1,kind:'windows-portable'})+'\n');
+  fs.writeFileSync(path.join(stage,'app','portable-release.json'),JSON.stringify({schemaVersion:1,kind:'windows-portable',...(windowsSensors?{sensorProvider:'bundled'}:{})})+'\n');
   const icon=path.join(root,'public','brand','rayloom.ico'),launcher=path.join(root,'desktop','RayloomLauncher.cs');
   if(!exists(icon)||!exists(launcher))throw Error('Rayloom launcher source or icon is missing');
   const output=path.join(stage,'Rayloom.exe');
   if(compile)compile({root,stage,launcher,icon,output});
   else{
-   const compiler=path.join(process.env.WINDIR||'C:/Windows','Microsoft.NET','Framework64','v4.0.30319','csc.exe');
-   execFileSync(compiler,['/nologo','/target:winexe','/optimize+','/codepage:65001','/reference:System.Windows.Forms.dll',`/win32icon:${icon}`,`/out:${output}`,launcher],{stdio:'pipe'});
+   execFileSync(process.execPath,[path.join(root,'scripts','compile-launcher.mjs'),launcher,output],{stdio:'inherit'});
   }
   if(!exists(output))throw Error('Rayloom.exe was not built');
-  const release={schemaVersion:1,product:'Rayloom',version:metadata.version,platform:'win32',arch:'x64',files:filesIn(stage)};
+  const release={schemaVersion:1,product:'Rayloom',version,platform:'win32',arch:'x64',files:filesIn(stage)};
   fs.writeFileSync(path.join(stage,'release.json'),JSON.stringify(release,null,2)+'\n');
   verifyPackage(stage);
   const current=path.join(history,'current'),previous=path.join(history,'previous');
   const previousManifest=exists(current)?verifyPackage(current):null;
-  if(previousManifest&&JSON.stringify(previousManifest.files.filter(item=>item.path!=='Rayloom.exe'))===JSON.stringify(release.files.filter(item=>item.path!=='Rayloom.exe'))){
-   fs.rmSync(stage,{recursive:true});staged=false;return {status:'unchanged',current,version:metadata.version,files:release.files.length};
+  if(previousManifest&&JSON.stringify(previousManifest)===JSON.stringify(release)&&!hasEmptyDirectories(current)){
+   fs.rmSync(stage,{recursive:true});staged=false;return {status:'unchanged',current,version,files:release.files.length};
   }
   let retiredOld=false,movedCurrent=false;
   try{
@@ -185,7 +224,7 @@ export function buildPortableRelease(root,{compile,history=path.join(path.resolv
    throw error;
   }
   if(retiredOld)fs.rmSync(retired,{recursive:true});
-  return {status:'published',current,version:metadata.version,files:release.files.length};
+  return {status:'published',current,version,files:release.files.length};
  }finally{
   if(staged&&exists(stage))fs.rmSync(stage,{recursive:true});
  }

@@ -21,8 +21,9 @@
 #define ROYUAN_COMMAND_GET_LED_PARAMS                             0x87
 #define ROYUAN_COMMAND_SET_DIRECT_COLOR                           0x0E
 #define ROYUAN_COMMAND_SET_USERPIC                                0x0C
+#define ROYUAN_COMMAND_SET_USERGIF                                0x12
 
-#define ROYUAN_SKYLOONG_GK68HE_PRO_USERPIC_SLOTS                  128
+#define ROYUAN_SKYLOONG_GK68HE_PRO_USERPIC_SLOTS                  126
 #define ROYUAN_SKYLOONG_GK68HE_PRO_USERPIC_FRAMES                 7
 
 #define ROYUAN_AKKO_EFFECT_OFF                                    0x00
@@ -52,6 +53,7 @@
 #define ROYUAN_SKYLOONG_GK68HE_PRO_EFFECT_METEOR                  0x12
 #define ROYUAN_SKYLOONG_GK68HE_PRO_EFFECT_TRACELESS_SNOWSTEP      0x13
 #define ROYUAN_SKYLOONG_GK68HE_PRO_EFFECT_DIRECT                  0x15
+#define ROYUAN_SKYLOONG_GK68HE_PRO_EFFECT_USER_GIF                0x19
 
 #define ROYUAN_SKYLOONG_GK68HE_PRO_OPTION_USER_COLOR              0x07
 #define ROYUAN_SKYLOONG_GK68HE_PRO_OPTION_RAINBOW                 0x08
@@ -116,7 +118,7 @@ struct RoyuanKeyboardProfile
 class RoyuanKeyboardController
 {
 public:
-    RoyuanKeyboardController(hid_device* dev_handle, char* path, const RoyuanKeyboardProfile& profile);
+    RoyuanKeyboardController(hid_device* dev_handle, char* path, const RoyuanKeyboardProfile& profile, bool wireless_receiver = false, const std::string& stable_serial = "");
     virtual ~RoyuanKeyboardController();
 
     bool                    IsValid() const;
@@ -138,7 +140,10 @@ public:
     void                    SetOption(unsigned char option);
     void                    SetMode(unsigned char mode, unsigned char speed, unsigned char brightness);
     void                    SetColor(unsigned char red, unsigned char green, unsigned char blue);
+    void                    SetSideLight(unsigned char mode, unsigned char speed, unsigned char brightness, unsigned char option, unsigned char red, unsigned char green, unsigned char blue);
     bool                    SetUserPic(const unsigned char* slot_colors, unsigned char layer);
+    bool                    StartUserGif();
+    bool                    SetUserGifFrame(const unsigned char* slot_colors, unsigned char frame, unsigned char frame_count, unsigned short delay_ticks);
 
 private:
     std::string             device_name;
@@ -160,4 +165,12 @@ private:
     bool                    ReadState();
     bool                    SendUpdate();
     bool                    SendDirectColor();
+    int                     SendFeatureReport(const unsigned char* buffer, std::size_t length);
+    int                     GetFeatureReport(unsigned char* buffer, std::size_t length);
+    bool                    PrepareWirelessSend();
+    bool                    PrepareWirelessRead();
+    bool                    QueryWirelessStatus(unsigned char* status, std::size_t length);
+
+    bool                    is_wireless_receiver;
+    std::string             stable_serial;
 };

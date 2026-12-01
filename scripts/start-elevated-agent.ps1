@@ -14,11 +14,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+$system = [Environment]::GetFolderPath([Environment+SpecialFolder]::System)
+$env:PSModulePath = Join-Path $system 'WindowsPowerShell\v1.0\Modules'
 $lumenRequestPath=$null;$lumenResultPath=$null;$lumenTaskName=$null;$lumenCompleted=$false
 function Quote-LumenPowerShell([string]$Value) { return "'" + $Value.Replace("'","''") + "'" }
 function Return-LumenStatus($Value) { Write-Output ($Value | ConvertTo-Json -Depth 8 -Compress) }
 try {
     $lumenWorker = Join-Path $PSScriptRoot 'register-background-task.ps1'
+    $lumenProtection = Join-Path $PSScriptRoot 'protected-runtime.ps1'
+    $lumenWorkerHash = (Get-FileHash -LiteralPath $lumenWorker -Algorithm SHA256).Hash.ToLowerInvariant()
+    $lumenProtectionHash = (Get-FileHash -LiteralPath $lumenProtection -Algorithm SHA256).Hash.ToLowerInvariant()
     $lumenSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $lumenPlanJson = & $lumenWorker -DataDir $DataDir -Operation $Operation -Mode $Mode -UserSid $lumenSid -NoStart:$NoStart -Restart:$Restart -CheckOnly
     $lumenPlan = $lumenPlanJson | ConvertFrom-Json
@@ -32,12 +37,32 @@ try {
     $lumenResultPath = Join-Path $lumenRequests ($lumenRequestId+'.result.json')
     $lumenRequest = @{id=$lumenRequestId;operation=$Operation;userSid=$lumenSid;dataDir=$DataDir;mode=$Mode;restart=[bool]$Restart;expiresAt=[DateTimeOffset]::UtcNow.AddSeconds($TimeoutSeconds).ToString('o');cancelled=$false}
     [IO.File]::WriteAllText($lumenRequestPath,($lumenRequest | ConvertTo-Json -Compress),(New-Object Text.UTF8Encoding($false)))
-    $lumenCommand = '& ' + (Quote-LumenPowerShell $lumenWorker) + ' -DataDir ' + (Quote-LumenPowerShell $DataDir) + ' -Operation ' + $Operation + ' -UserSid ' + (Quote-LumenPowerShell $lumenSid) + ' -RequestPath ' + (Quote-LumenPowerShell $lumenRequestPath) + ' -ResultPath ' + (Quote-LumenPowerShell $lumenResultPath)
+    $verifiedWorker = @'
+& {
+    param($Worker,$WorkerHash,$Protection,$ProtectionHash)
+    $ErrorActionPreference='Stop'
+    $system=[Environment]::GetFolderPath([Environment+SpecialFolder]::System)
+    $env:PSModulePath=Join-Path $system 'WindowsPowerShell\v1.0\Modules'
+    function ReadVerifiedScript($Path,$ExpectedHash) {
+        $bytes=[IO.File]::ReadAllBytes($Path)
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try { $hash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+        if($hash -cne $ExpectedHash){throw 'Rayloom worker changed after the UAC request.'}
+        return [scriptblock]::Create([Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF))
+    }
+    $helper=ReadVerifiedScript $Protection $ProtectionHash
+    $action=ReadVerifiedScript $Worker $WorkerHash
+'@
+    $lumenCommand = $verifiedWorker + [Environment]::NewLine + '    & $action -ProtectionScript $helper -SourceRoot ' + (Quote-LumenPowerShell (Split-Path -Parent $PSScriptRoot)) + ' -ReleaseHash ' + (Quote-LumenPowerShell ([string]$lumenPlan.releaseHash)) +
+        ' -DataDir ' + (Quote-LumenPowerShell $DataDir) + ' -Operation ' + $Operation + ' -UserSid ' + (Quote-LumenPowerShell $lumenSid) +
+        ' -RequestPath ' + (Quote-LumenPowerShell $lumenRequestPath) + ' -ResultPath ' + (Quote-LumenPowerShell $lumenResultPath)
     if ($Mode) { $lumenCommand += ' -Mode ' + $Mode }
     if ($NoStart) { $lumenCommand += ' -NoStart' }
     if ($Restart) { $lumenCommand += ' -Restart' }
+    $lumenCommand += [Environment]::NewLine + '} ' + (Quote-LumenPowerShell $lumenWorker) + ' ' + (Quote-LumenPowerShell $lumenWorkerHash) + ' ' + (Quote-LumenPowerShell $lumenProtection) + ' ' + (Quote-LumenPowerShell $lumenProtectionHash)
     $lumenEncoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($lumenCommand))
-    $lumenPowerShell = Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    $lumenPowerShell = Join-Path $system 'WindowsPowerShell/v1.0/powershell.exe'
     # Process-scoped ExecutionPolicy only; no machine/user security settings change.
     $lumenArguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $lumenEncoded
     if (-not ('LumenElevationRequest' -as [type])) {
@@ -57,7 +82,7 @@ public static class LumenElevationRequest {
 '@
     }
     $lumenWatch = [Diagnostics.Stopwatch]::StartNew()
-    $lumenElevation = [LumenElevationRequest]::Start($lumenPowerShell,$lumenArguments,$PSScriptRoot)
+    $lumenElevation = [LumenElevationRequest]::Start($lumenPowerShell,$lumenArguments,$system)
     $lumenProcess=$null
     while ($lumenWatch.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         if ($lumenElevation.IsCompleted -and -not $lumenProcess) { $lumenProcess=$lumenElevation.GetAwaiter().GetResult() }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {runRendererBuild} from '../shared/build-retention.mjs';
@@ -25,7 +25,7 @@ export function buildRenderer(root,{check=typecheck,build=bundle,...options}={})
  return runRendererBuild(root,async outDir=>{await check(root);await build(root,outDir);},options);
 }
 
-if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url){
+if(import.meta.main){
  // Historical callers append this Vite flag. Retention owns output cleanup now;
  // accept only this known pair rather than forwarding arbitrary CLI overrides.
  const args=process.argv.slice(2);

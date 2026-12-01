@@ -37,10 +37,7 @@ MAJOR       = 1
 MINOR       = 1
 SUFFIX      = 
 
-SHORTHASH   = $$system("git rev-parse --short=7 HEAD")
-LASTTAG     = "release_"$$MAJOR"."$$MINOR
-COMMAND     = "git rev-list --count "$$LASTTAG"..HEAD"
-COMMITS     = $$system($$COMMAND)
+!include(../../scripts/native-metadata.pri): error(Cannot load Rayloom native metadata)
 
 VERSION_NUM = $$MAJOR"."$$MINOR"."$$COMMITS
 VERSION_STR = $$MAJOR"."$$MINOR
@@ -70,15 +67,6 @@ message("VERSION_DEB: "$$VERSION_DEB)
 message("VERSION_WIX: "$$VERSION_WIX)
 message("VERSION_AUR: "$$VERSION_AUR)
 message("VERSION_RPM: "$$VERSION_RPM)
-
-#-----------------------------------------------------------------------------------------------#
-# Automatically generated build information                                                     #
-#-----------------------------------------------------------------------------------------------#
-win32:BUILDDATE = $$system(date /t)
-unix:BUILDDATE  = $$system(date -R -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}")
-GIT_COMMIT_ID   = $$system(git log -n 1 --pretty=format:"%H")
-GIT_COMMIT_DATE = $$system(git log -n 1 --pretty=format:"%ci")
-GIT_BRANCH      = $$system(git branch --show-current)
 
 #-----------------------------------------------------------------------------------------------#
 # Metadata                                                                                      #

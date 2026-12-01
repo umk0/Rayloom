@@ -2,7 +2,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 // Elevation changes the existing owner only when its privilege actually needs
 // changing. Permission cancellation must leave the current playback running.
-export async function changeRuntimeAccess({operation,getRuntime,getHardware,command,shutdown,reconnect,reload,onPhase=()=>{},sleep=delay,now=Date.now,readyTimeoutMs=110000}) {
+export async function changeRuntimeAccess({operation,forceRestart=false,getRuntime,getHardware,command,shutdown,reconnect,reload,isConnected=()=>true,onPhase=()=>{},sleep=delay,now=Date.now,readyTimeoutMs=110000}) {
  if(!['StartOnce','Register','Remove'].includes(operation))throw Error('Неизвестная настройка запуска.');
  const confirmed=async(requireElevated=false)=>{
   const deadline=now()+readyTimeoutMs;
@@ -22,8 +22,8 @@ export async function changeRuntimeAccess({operation,getRuntime,getHardware,comm
  };
  const current=await confirmed();
  if(current.mode!=='hardware')throw Error('Эта настройка доступна после подключения реальных устройств.');
- if(operation==='StartOnce'&&current.hardware.elevated===true)return current;
- if(operation==='Register'&&current.settings.autoStart&&current.settings.elevatedStartup&&current.hardware.elevated===true)return current;
+ if(operation==='StartOnce'&&current.hardware.elevated===true&&!forceRestart)return current;
+ if(operation==='Register'&&current.settings.autoStart&&current.settings.elevatedStartup&&current.hardware.elevated===true&&current.startupApprovalCurrent!==false)return current;
  if(operation==='Remove'&&!current.settings.elevatedStartup)return current;
  onPhase('permission');
  // Register first, without launching a competing owner. StartOnce delegates its
@@ -32,15 +32,25 @@ export async function changeRuntimeAccess({operation,getRuntime,getHardware,comm
  if(!outcome.ok){
   // A rejected UAC request does not touch the existing connection or playback.
   // For a partial worker failure reconnect only to the already existing owner.
-  if(!outcome.cancelled){try{await reconnect({launch:false});}catch{}}
+  if(!outcome.cancelled){
+   const replacing=operation==='StartOnce'&&(outcome.outcomeUnknown||!isConnected());
+   try{
+    if(replacing){
+     onPhase('reconnecting');
+     await reconnect({launch:false,wait:true,previousPid:current.pid});
+     return await confirmed(true);
+    }
+    await reconnect({launch:false});
+   }catch{}
+  }
   throw Error(outcome.error||(outcome.cancelled?'Запрос Windows отменён. Настройки не изменены.':'Не удалось изменить настройки. Обновите состояние и повторите.'));
  }
  if(operation==='Remove'){await reload();return confirmed();}
  if(operation==='Register'){
   await reload();
   if(current.hardware.elevated===true)return confirmed(true);
-  onPhase('reconnecting');await shutdown();await reconnect({launch:true});
- }else{onPhase('reconnecting');await reconnect({launch:false,wait:true});}
+  onPhase('reconnecting');await shutdown();await reconnect({launch:true,previousPid:current.pid});
+ }else{onPhase('reconnecting');await reconnect({launch:false,wait:true,previousPid:current.pid});}
  onPhase('detecting');
  return confirmed(true);
 }

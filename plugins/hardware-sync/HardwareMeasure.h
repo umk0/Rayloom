@@ -10,10 +10,11 @@
 #include <functional>
 
 #ifdef _WIN32
-#include <lhwm-cpp-wrapper.h>
+#include <memory>
 #include <QString>
 #include <QFile>
 #include <QCoreApplication>
+class WindowsSensorProvider;
 #elif __linux__
 
 #include <sys/sysinfo.h>
@@ -62,6 +63,7 @@ private:
     double GetCPURate();
 
     #ifdef _WIN32
+    std::unique_ptr<WindowsSensorProvider> SensorProvider;
     std::map<std::string, int> IdentifierToHardwareDropdownIdx;
     std::map<std::string, int> IdentifierToFeatureDropdownIdx;
 

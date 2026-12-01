@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {builtInExtensions,nativeExtensionState,matchesExtension} from '../shared/extension-catalog.mjs';
 
+test('the Windows sensor catalog keeps setup accessible when the optional DLL is missing',()=>{
+  const sensor=builtInExtensions.find(extension=>extension.id==='hardware-sync');
+  const snapshot={status:{pluginsReady:true},plugins:[{id:sensor.nativeId,loaded:true,version:'1.0'}]};
+  assert.deepEqual(nativeExtensionState(sensor,snapshot,'missing'),{
+    available:true,label:'Нужна библиотека',color:'yellow',detail:'Её можно установить в настройках расширения.',version:'1.0'
+  });
+  assert.equal(nativeExtensionState(sensor,snapshot,'installed').label,'Доступно');
+  assert.equal(nativeExtensionState(sensor,snapshot).label,'Доступно');
+  assert.equal(nativeExtensionState(sensor,{...snapshot,error:'offline'},'missing').label,'Нет связи');
+});
+
 test('native catalog gates actions until a plugin really loads',()=>{
   const extension=builtInExtensions[0];
   assert.equal(nativeExtensionState(extension,{starting:true}).available,false);

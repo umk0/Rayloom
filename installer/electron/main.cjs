@@ -1,75 +1,166 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-const {app,BrowserWindow,ipcMain,dialog,shell}=require('electron');
-const fs=require('node:fs');
-const path=require('node:path');
-const {spawn,execFileSync}=require('node:child_process');
-const root=path.resolve(__dirname,'..');
-const payload=path.join(root,'payload');
-const resultFile=path.join(root,'install-result.ini');
-const initial={installDir:path.join(process.env.LOCALAPPDATA||app.getPath('home'),'Programs','Rayloom'),dataDir:path.join(process.env.LOCALAPPDATA||app.getPath('home'),'Rayloom'),sourceProfile:''};
-try{const output=execFileSync('reg.exe',['query','HKCU\\Software\\Rayloom\\Install'],{encoding:'utf8',windowsHide:true});for(const [value,key] of [['Path','installDir'],['DataDir','dataDir']]){const match=output.match(new RegExp(`^\\s*${value}\\s+REG_SZ\\s+(.+)$`,'m'));if(match)initial[key]=match[1].trim();}}catch{}
-let window,installing=false;
-app.setName('Rayloom Setup');
-app.whenReady().then(()=>{
- window=new BrowserWindow({width:860,height:600,minWidth:760,minHeight:540,frame:false,resizable:true,backgroundColor:'#101213',show:false,title:'Установка Rayloom',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
- window.loadFile(path.join(__dirname,'index.html'));
- window.once('ready-to-show',()=>window.show());
- window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
- window.webContents.on('will-navigate',event=>event.preventDefault());
-});
-const guard=event=>{if(event.sender!==window?.webContents||event.senderFrame!==window.webContents.mainFrame)throw Error('Invalid sender');};
-ipcMain.handle('setup:initial',event=>{guard(event);return {...initial,installed:fs.existsSync(path.join(initial.installDir,'rayloom-install.json')),version:JSON.parse(fs.readFileSync(path.join(payload,'release.json'),'utf8')).version};});
-ipcMain.handle('setup:folder',async(event,current)=>{guard(event);const choice=await dialog.showOpenDialog(window,{defaultPath:typeof current==='string'?current:initial.installDir,properties:['openDirectory','createDirectory']});return choice.canceled?null:choice.filePaths[0];});
-ipcMain.handle('setup:window',(event,action)=>{guard(event);if(action==='minimize')window.minimize();else if(action==='close'&&!installing)app.quit();else throw Error('Unknown window action');});
-ipcMain.handle('setup:install',async(event,options)=>{
- guard(event);if(installing)throw Error('Установка уже выполняется.');
- const allowed=['installDir','dataDir','sourceProfile'];
- if(!options||typeof options!=='object'||allowed.some(key=>typeof options[key]!=='string'||options[key].length>1000))throw Error('Некорректные каталоги.');
- if(/[\r\n\[\]]/.test(options.installDir+options.dataDir))throw Error('Путь содержит недопустимый символ.');
- installing=true;
- try{
-  const existingMarker=path.join(options.installDir,'rayloom-install.json');
-  let migration=null;
-  if(options.sourceProfile){
-   const settings=path.join(options.sourceProfile,'app-settings.json');
-   if(fs.existsSync(settings))migration=JSON.parse(fs.readFileSync(settings,'utf8'));
-   if(fs.existsSync(existingMarker)){
-    const marker=path.join(options.dataDir,'.rayloom-profile.json');
-    const previous=fs.existsSync(marker)?JSON.parse(fs.readFileSync(marker,'utf8')):null;
-    if(previous?.source!==path.resolve(options.sourceProfile))throw Error('Эта установка не была создана из выбранного профиля.');
-   }
+const { app } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { spawn, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const root = path.resolve(__dirname, '..');
+const payload = path.join(root, 'payload');
+const packagedNode = path.join(payload, 'app', 'runtime', 'node', 'node.exe');
+const releaseScript = path.join(payload, 'app', 'shared', 'install-release.mjs');
+const requestFile = path.join(root, 'install-request.ini');
+const resultFile = path.join(root, 'install-result.ini');
+const updateRequest = process.env.RAYLOOM_UPDATE_TARGET;
+delete process.env.RAYLOOM_UPDATE_TARGET;
+const { openLauncher } = require(path.join(payload, 'app', 'desktop', 'launcher', 'window.cjs'));
+const runFile = promisify(execFile);
+const setupAppId = 'org.rayloom.setup';
+
+function readRequest() {
+  if (!fs.existsSync(requestFile)) return {};
+  const fields = fs.readFileSync(requestFile, 'utf16le').split(/\r?\n/);
+  return Object.fromEntries(fields.flatMap(line => {
+    const match = line.match(/^(InstallDir|DataDir|SourceProfile|Operation|SetupPath)=(.*)$/);
+    return match ? [[match[1], match[2]]] : [];
+  }));
+}
+
+function getTaskbarDetails() {
+  const taskbar = { appId: setupAppId };
+  let setupPath;
+  try { setupPath = readRequest().SetupPath; } catch { return taskbar; }
+  if (setupPath && path.isAbsolute(setupPath) && path.extname(setupPath).toLowerCase() === '.exe'
+      && !/["\r\n]/.test(setupPath) && fs.existsSync(setupPath)) {
+    taskbar.appIconPath = setupPath;
+    taskbar.relaunchCommand = `"${setupPath}"`;
+    taskbar.relaunchDisplayName = 'Rayloom Setup';
   }
-  const script=path.join(payload,'app','shared','install-release.mjs');
-  const node=path.join(payload,'app','runtime','node','node.exe');
-  const args=[script,'--operation','install','--package',payload,'--install',options.installDir,'--data',options.dataDir];
-  if(options.sourceProfile&&!fs.existsSync(existingMarker))args.push('--source-profile',options.sourceProfile);
-  const output=await new Promise((resolve,reject)=>{
-   const child=spawn(node,args,{windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,ELECTRON_RUN_AS_NODE:undefined}});
-   let stdout='',stderr='';
-   child.stdout.on('data',bytes=>{stdout+=bytes;if(stdout.length>200000)child.kill();});
-   child.stderr.on('data',bytes=>{stderr+=bytes;if(stderr.length>200000)child.kill();});
-   child.on('error',reject);
-   child.on('close',code=>code===0?resolve(stdout):reject(Error((()=>{try{return JSON.parse(stderr.trim()).error}catch{return stderr.trim()||`Ошибка установки: ${code}`}})())));
-  });
-  const result=JSON.parse(output.trim());
-  let warning='';
-  if(options.sourceProfile&&migration?.elevatedStartup){
-   const helper=path.join(options.installDir,'current','app','scripts','migrate-startup-task.ps1');
-   try{
-    const output=await new Promise((resolve,reject)=>{
-     const child=spawn(path.join(process.env.WINDIR,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',helper,'-SourceData',options.sourceProfile,'-DestData',options.dataDir],{windowsHide:true,stdio:['ignore','pipe','pipe']});let stdout='',stderr='';
-     const timeout=setTimeout(()=>{child.kill();reject(Error('Ожидание подтверждения UAC истекло.'));},180000);
-     child.stdout.on('data',bytes=>{stdout+=bytes;if(stdout.length>100000)child.kill();});child.stderr.on('data',bytes=>{stderr+=bytes;if(stderr.length>100000)child.kill();});
-     child.on('error',error=>{clearTimeout(timeout);reject(error)});
-     child.on('close',code=>{clearTimeout(timeout);code===0?resolve(stdout):reject(Error(stderr.trim()||stdout.trim()||'Автозапуск не перенесён'));});
+  return taskbar;
+}
+
+async function selectInstallation(request, version) {
+  if (updateRequest) {
+    const target = JSON.parse(updateRequest);
+    if (target.requestedVersion !== version) throw Error('The Setup version does not match the selected update.');
+    const { verifyUpdateTarget } = await import(pathToFileURL(releaseScript).href);
+    return { ...verifyUpdateTarget(target), operation: 'install', phase: 'updating' };
+  }
+
+  const local = process.env.LOCALAPPDATA;
+  if (!local || !path.isAbsolute(local)) throw Error('Windows Local AppData was not found.');
+  const options = { installDir: path.join(local, 'Programs', 'Rayloom'), dataDir: path.join(local, 'Rayloom') };
+  if (request.InstallDir && request.DataDir && path.isAbsolute(request.InstallDir) && path.isAbsolute(request.DataDir)
+    && fs.existsSync(path.join(request.InstallDir, 'rayloom-install.json'))) {
+    const { resolveUpdateTarget } = await import(pathToFileURL(releaseScript).href);
+    const recorded = resolveUpdateTarget(path.join(request.InstallDir, 'current', 'app'), request.DataDir);
+    options.installDir = recorded.installDir;
+    options.dataDir = recorded.dataDir;
+  }
+
+  const installed = fs.existsSync(path.join(options.installDir, 'rayloom-install.json'));
+  const rollback = request.Operation === 'rollback';
+  return {
+    ...options,
+    sourceProfile: request.SourceProfile || '',
+    operation: rollback ? 'rollback' : 'install',
+    phase: rollback ? 'restoring' : installed ? 'updating' : 'installing',
+  };
+}
+
+async function runRelease(options) {
+  const args = [releaseScript, '--operation', options.operation, '--install', options.installDir, '--data', options.dataDir];
+  if (options.operation === 'install') args.push('--package', payload);
+  if (options.sourceProfile) args.push('--source-profile', options.sourceProfile);
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(packagedNode, args, {
+      windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, RAYLOOM_UPDATE_TARGET: updateRequest },
     });
-    const moved=JSON.parse(output.trim());if(!moved.ok)throw Error(moved.error||'Автозапуск не перенесён');
-   }
-   catch(error){warning='Приложение установлено, но автозапуск прежнего профиля не перенесён. '+(error.message||String(error));}
-  }else if(options.sourceProfile&&migration?.autoStart){warning='Приложение установлено. Отключите прежний автозапуск и включите его для нового профиля в настройках Rayloom.';}
-  // NSIS is only the silent container. It reads these paths to register shortcuts/uninstall.
-  fs.writeFileSync(resultFile,`\uFEFF[Rayloom]\r\nInstallDir=${options.installDir}\r\nDataDir=${options.dataDir}\r\n`,{flag:'w',encoding:'utf16le'});
-  return {version:result.version,operation:result.operation,migrated:result.migrated,warning};
- }finally{installing=false;}
+    let stdout = '', stderr = '';
+    child.stdout.on('data', bytes => { stdout += bytes; if (stdout.length > 200000) child.kill(); });
+    child.stderr.on('data', bytes => { stderr += bytes; if (stderr.length > 200000) child.kill(); });
+    child.on('error', reject);
+    child.on('close', code => {
+      try {
+        if (code === 0) resolve(JSON.parse(stdout));
+        else reject(Error(JSON.parse(stderr).error));
+      } catch { reject(Error(stderr.trim() || `The installation process exited with code ${code}.`)); }
+    });
+  });
+}
+
+async function migrateBasicStartup(options, migrated) {
+  if (!migrated) return;
+  const settings = path.join(options.sourceProfile, 'app-settings.json');
+  if (!fs.existsSync(settings)) return;
+  const source = JSON.parse(fs.readFileSync(settings, 'utf8'));
+  if (source.autoStart !== true || source.elevatedStartup || source.startupTaskName) return;
+  const powershell = path.join(process.env.WINDIR, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = path.join(options.installDir, 'current', 'app', 'scripts', 'migrate-basic-startup.ps1');
+  await runFile(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script,
+    '-SourceData', options.sourceProfile, '-DestData', options.dataDir], { windowsHide: true, timeout: 30000 });
+}
+
+async function checkStartupBeforeReplacement(options) {
+  if (!fs.existsSync(path.join(options.installDir,'rayloom-install.json'))) return;
+  const appRoot = path.join(payload, 'app');
+  const powershell = path.join(process.env.WINDIR,'System32/WindowsPowerShell/v1.0/powershell.exe');
+  try {
+    const {stdout} = await runFile(powershell,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',
+      '-File',path.join(appRoot,'scripts/check-protected-startup.ps1'),'-DataDir',options.dataDir,
+      '-AppRoot',appRoot,'-InstallDir',options.installDir],{encoding:'utf8',windowsHide:true,timeout:15000});
+    if (JSON.parse(stdout).safeToReplace !== true) throw Error('Windows startup check did not confirm replacement.');
+  } catch (error) {
+    throw Error(error.stderr?.trim() || error.message);
+  }
+}
+
+app.setName('Rayloom Setup');
+if (process.platform === 'win32') app.setAppUserModelId(setupAppId);
+let checkPackage = false;
+try { checkPackage = readRequest().Operation === 'check-package'; } catch {}
+if (checkPackage) {
+  app.setPath('userData', path.join(root, 'setup-check-data'));
+  app.whenReady().then(async () => {
+    try {
+      const verifier = pathToFileURL(path.join(payload, 'app', 'shared', 'portable-release.mjs')).href;
+      const script = 'const {verifyPackage}=await import(process.argv[1]); verifyPackage(process.argv[2]);';
+      await runFile(packagedNode, ['--input-type=module', '--eval', script, verifier, payload], {
+        windowsHide: true, timeout: 30000, env: {...process.env, ELECTRON_RUN_AS_NODE: undefined},
+      });
+      fs.writeFileSync(resultFile, 'verified\n', {flag: 'wx'});
+      app.exit(0);
+    } catch (error) {
+      console.error(error.message);
+      app.exit(1);
+    }
+  });
+} else if (!app.requestSingleInstanceLock()) app.exit(1);
+else app.whenReady().then(() => {
+  let launcher;
+  async function install() {
+    try {
+      const version = JSON.parse(fs.readFileSync(path.join(payload, 'release.json'), 'utf8')).version;
+      const options = await selectInstallation(readRequest(), version);
+      if (/[\r\n]/.test(options.installDir + options.dataDir)) throw Error('Installation paths cannot contain line breaks.');
+      launcher.update({ phase: options.phase, version });
+      await checkStartupBeforeReplacement(options);
+      const result = await runRelease(options);
+      await migrateBasicStartup(options, result.migrated).catch(error => console.warn(error.message));
+      fs.writeFileSync(resultFile, `\uFEFF[Rayloom]\r\nInstallDir=${options.installDir}\r\nDataDir=${options.dataDir}\r\nVersion=${result.version}\r\n`, { encoding: 'utf16le' });
+      launcher.update({ phase: 'opening', version: result.version, progress: 1 });
+      await delay(250);
+      app.exit(0);
+    } catch (error) {
+      const busy = /runtime descriptor|runtime owner|Rayloom is running/.test(error.message) || ['EBUSY', 'EPERM'].includes(error.code);
+      const damaged = /Release package manifest mismatch|Invalid release manifest/.test(error.message);
+      console.error(error.message);
+      launcher.error(error.message, { reason: busy ? 'busy' : damaged ? 'damaged' : undefined });
+    }
+  }
+  launcher = openLauncher({ phase: 'preparing', taskbar: getTaskbarDetails(), onReady: install, onRetry: install, onClose: () => app.exit(1) });
 });
-ipcMain.handle('setup:launch',async(event,installDir)=>{guard(event);if(typeof installDir!=='string'||!path.isAbsolute(installDir))throw Error('Invalid path');const exe=path.join(installDir,'current','Rayloom.exe');if(!fs.existsSync(exe))throw Error('Rayloom.exe not found');const error=await shell.openPath(exe);if(error)throw Error(error);app.quit();});

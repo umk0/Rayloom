@@ -1,8 +1,9 @@
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {ActionIcon,Accordion,Alert,Badge,Button,Card,Group,SimpleGrid,Stack,Tabs,Text,TextInput,ThemeIcon,Title,Tooltip} from '@mantine/core';
 import {ArrowRight,Boxes,Code2,Layers3,Monitor,Palette,Plus,RefreshCw,Search,Sparkles,Timer,Waves} from 'lucide-react';
 import {builtInExtensions,matchesExtension,nativeExtensionState} from '../../shared/extension-catalog.mjs';
 import type {StudioController} from './useStudio';
+import type {SensorProviderStatus} from '../types';
 
 const icons:Record<string,typeof Sparkles>={effects:Sparkles,map:Layers3,hardware:Monitor,schedule:Timer,events:Code2,network:Waves,theme:Palette};
 const builtinCatalog:{id:string;nativeId:string;title:string;description:string;icon:string}[]=builtInExtensions;
@@ -10,6 +11,14 @@ const builtinCatalog:{id:string;nativeId:string;title:string;description:string;
 let catalogView={tab:'all',query:''};
 export function ExtensionsScreen({s,onOpen,onCreate,onEffects}:{s:StudioController;onOpen:(id:string)=>void;onCreate:()=>void;onEffects:()=>void}){
   const [tab,setTab]=useState(catalogView.tab),[query,setQuery]=useState(catalogView.query);
+  const [sensorProviderStatus,setSensorProviderStatus]=useState<SensorProviderStatus|null>(null);
+  const windowsHardware=window.rayloom.platform==='win32'&&(s.state?.mode??s.snapshot.mode)==='hardware';
+  useEffect(()=>{
+    if(!windowsHardware){setSensorProviderStatus(null);return;}
+    let active=true;
+    void window.rayloom.sensorProvider('status').then(status=>{if(active)setSensorProviderStatus(status);}).catch(()=>{});
+    return()=>{active=false;};
+  },[windowsHardware]);
   const changeTab=(value:string|null)=>{if(value){catalogView.tab=value;setTab(value);}};
   const changeQuery=(value:string)=>{catalogView.query=value;setQuery(value);};
   const builtins=builtinCatalog.filter(p=>matchesExtension(query,p.title,p.description));
@@ -27,12 +36,12 @@ export function ExtensionsScreen({s,onOpen,onCreate,onEffects}:{s:StudioControll
         {section===tab&&<>
           {!!count&&<SimpleGrid cols={{base:1,sm:2,lg:3}} spacing="lg">
             {tab!=='packages'&&builtins.map(p=>{
-              const Icon=icons[p.icon]??Boxes,status=nativeExtensionState(p,s.snapshot);
+              const Icon=icons[p.icon]??Boxes,status=nativeExtensionState(p,s.snapshot,windowsHardware?sensorProviderStatus:null);
               return <Card key={p.id} className="ray-extension-card" withBorder radius="lg" padding="lg">
                 <Group justify="space-between"><ThemeIcon size={42} radius="md" variant="light" color="lime"><Icon size={23}/></ThemeIcon><Badge variant="light" color={status.color}>{status.label}</Badge></Group>
                 <Title order={3} fz="md" mt="md">{p.title}</Title><Text size="sm" c="dimmed" mt="xs" className="ray-extension-description">{p.description}</Text>
                 {status.detail&&<Text size="xs" c="dimmed" mt="sm">{status.detail}</Text>}
-                <Group justify="space-between" mt="lg"><Text size="xs" c="dimmed">Встроено{status.version?' · '+status.version:''}</Text><Button aria-label={'Настроить: '+p.title} size="compact-sm" variant="subtle" rightSection={<ArrowRight size={15}/>} disabled={!status.available} onClick={()=>onOpen(p.id)}>Настроить</Button></Group>
+                <Group justify="space-between" mt="lg"><Text size="xs" c="dimmed">Встроено{status.version?' · '+status.version:''}</Text><Button aria-label={'Настроить: '+p.title} size="compact-sm" variant="subtle" rightSection={<ArrowRight size={15}/>} disabled={!status.available && !(p.id==='hardware-sync' && window.rayloom.platform==='win32')} onClick={()=>onOpen(p.id)}>Настроить</Button></Group>
               </Card>;
             })}
             {tab!=='builtins'&&packages.map((p:any)=><Card key={p.id} className="ray-extension-card" withBorder radius="lg" padding="lg">

@@ -5,7 +5,9 @@
 #include <iostream>
 #include <algorithm>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include "WindowsSensorProvider.h"
+#else
 #include "error.h"
 #endif
 
@@ -49,14 +51,25 @@ HardwareMeasure::HardwareMeasure()
         IdentifierToHardwareDropdownIdx[f.Identifier]=0;IdentifierToFeatureDropdownIdx[f.Identifier]=0;
         return;
     }
-    std::map<std::string, std::vector<std::tuple<std::string, std::string, std::string>>>
-            hs_map = LHWM::GetHardwareSensorMap();
+    SensorProvider = std::make_unique<WindowsSensorProvider>();
+    std::map<std::string, std::vector<std::tuple<std::string, std::string, QString>>> hs_map;
+    for (const auto& sensor : SensorProvider->sensors())
+    {
+        const auto row = sensor.toArray();
+        if (row.size() != 4 || !row[0].isString() || !row[1].isString() || !row[2].isString() || !row[3].isString())
+        {
+            throw std::runtime_error("Invalid Windows sensor description.");
+        }
+        hs_map[row[0].toString().toStdString()].emplace_back(
+            row[1].toString().toStdString(), row[2].toString().toStdString(), row[3].toString());
+    }
 
     int hardwareIdx = 0;
     for (auto const& [key, val] : hs_map)
     {
-        Hardware hw;
+        Hardware hw{};
         hw.TrackDeviceName = key;
+        hw.DeviceIndex = hardwareIdx;
 
         int featureIdx = 0;
 
@@ -65,8 +78,8 @@ HardwareMeasure::HardwareMeasure()
             HardwareFeature feature;
             feature.Name = std::get<0>(tup) + " (" + std::get<1>(tup) + ")";
             const auto identifier = std::get<2>(tup);
-            feature.Identifier = identifier;
-            feature.GetMeasure = [identifier](){return LHWM::GetSensorValue(identifier);};
+            feature.Identifier = identifier.toStdString();
+            feature.GetMeasure = [this, identifier](){return SensorProvider->value(identifier);};
 
             hw.features.push_back(feature);
 

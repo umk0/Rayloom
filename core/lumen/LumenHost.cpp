@@ -7,6 +7,7 @@
 #include "ProfileManager.h"
 #include "LogManager.h"
 #include "RGBController.h"
+#include "RGBController_SkyloongGK68HEPro.h"
 #include "LumenDeviceMetrics.h"
 #include "LumenFrameMailbox.h"
 #include <QApplication>
@@ -16,10 +17,14 @@
 #include <QPointer>
 #include <QAction>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <set>
 #ifdef _WIN32
 #include <windows.h>
+#endif
+#ifdef _WIN64
+#include <mbedtls/version.h>
 #endif
 
 using json = nlohmann::json;
@@ -118,9 +123,19 @@ int RunLumenHost(int argc, char** argv)
     }
     // Some upstream plugins synchronously wait for detection while other plugins
     // dispatch blocking UI callbacks. Load the set only after detection completes.
+    const auto managed_plugins=json::parse(qEnvironmentVariable("RAYLOOM_MANAGED_PLUGINS").toStdString(),nullptr,false);
+    if(!managed_plugins.is_array()||managed_plugins.empty()||managed_plugins.size()>7) return 5;
+    for(const auto& plugin:managed_plugins)
+    {
+        if(!plugin.is_string()||!filesystem::u8path(plugin.get<std::string>()).is_absolute()) return 5;
+    }
     bool plugins_ready=false;
     QTimer plugin_loader;
-    auto load_plugins=[&](){plugin_loader.stop();manager->ScanAndLoadPlugins();plugins_ready=true;};
+    auto load_plugins=[&](){
+        plugin_loader.stop();
+        for(const auto& plugin:managed_plugins) manager->AddPlugin(filesystem::u8path(plugin.get<std::string>()),true);
+        plugins_ready=true;
+    };
     if(qEnvironmentVariable("RAYLOOM_VIRTUAL_DEVICE")=="1")load_plugins();
     else {QObject::connect(&plugin_loader,&QTimer::timeout,&app,[&](){if(resources->GetDetectionPercent()>=100)load_plugins();});plugin_loader.start(50);}
 
@@ -161,9 +176,16 @@ int RunLumenHost(int argc, char** argv)
                             timer->start(static_cast<int>(std::ceil(ms)));continue;
                         }
                         if(method == "status")
+                        {
                             result = {{"name", "Rayloom Core"}, {"upstream", "1.1"},
-                                      {"pluginApi", OPENRGB_PLUGIN_API_VERSION}, {"bridgeApi", 1}, {"pluginsReady",plugins_ready},
+                                      {"pluginApi", OPENRGB_PLUGIN_API_VERSION}, {"bridgeApi", 1}, {"pluginsReady",plugins_ready}, {"managedPlugins",true},
                                       {"qt", qVersion()}, {"detectionPercent",resources->GetDetectionPercent()}, {"detectionEnabled",resources->GetDetectionEnabled()}, {"virtual", qEnvironmentVariable("RAYLOOM_VIRTUAL_DEVICE") == "1"}};
+#ifdef _WIN64
+                            char mbedtls_version[16]{};
+                            mbedtls_version_get_string(mbedtls_version);
+                            result["mbedtls"] = mbedtls_version;
+#endif
+                        }
                         else if(method == "devices.rescan") {
                             if(qEnvironmentVariable("RAYLOOM_VIRTUAL_DEVICE")=="1")throw std::runtime_error("Switch to hardware mode to scan devices");
                             if(resources->GetDetectionPercent()<100)throw std::runtime_error("Detection is already running");
@@ -202,6 +224,22 @@ int RunLumenHost(int argc, char** argv)
                                     {"location", c->GetLocation()}, {"ledCount", c->GetLEDCount()}, {"colors", colors},
                                     {"description", c->GetDescription()}, {"version", c->GetVersion()},
                                     {"activeMode",c->GetActiveMode()},{"modeCount",c->GetModeCount()},{"zoneCount", c->GetZoneCount()},{"zones",zones}});
+                                if(auto* device_animation = dynamic_cast<RGBController_SkyloongGK68HEPro*>(c);
+                                   device_animation && !device_animation->SupportsPerKeyStreaming())
+                                {
+                                    result.back()["capabilities"]["perKeyStreaming"] = false;
+                                }
+                                if(auto* device_animation = dynamic_cast<RGBController_SkyloongGK68HEPro*>(c);
+                                   device_animation && device_animation->SupportsDeviceAnimation())
+                                {
+                                    /* Only advertise a verified board-specific writer. */
+                                    result.back()["capabilities"]["deviceAnimation"] = {
+                                        {"maxFrames", 255},
+                                        {"delayQuantumMs", 10},
+                                        {"ledCount", device_animation->GetDeviceAnimationLEDCount()},
+                                        {"sideLightingIncluded", false}
+                                    };
+                                }
                                 const auto metrics=lumen_metrics::Get(c);
                                 result.back()["metrics"]={{"updates",metrics.updates},{"driverFps",metrics.driverFps},{"lastUpdateMs",metrics.lastUpdateMs},{"averageMs",metrics.averageMs},{"lastMs",metrics.lastMs}};
                             }
@@ -215,6 +253,30 @@ int RunLumenHost(int argc, char** argv)
                             const auto& indices=request.at("indices");if(!indices.is_array()||indices.size()>16384)throw std::runtime_error("Invalid sample size");
                             for(auto& i:indices)if(!i.is_number_integer()||i.get<int64_t>()<0||i.get<int64_t>()>=found->GetLEDCount())throw std::runtime_error("Invalid sample LED");
                             result=json::array();for(auto& i:indices)result.push_back(found->GetColor(i.get<unsigned int>()));
+                        }
+                        else if(method == "devices.animation.upload")
+                        {
+                            if(resources->GetDetectionPercent()<100)throw std::runtime_error("Device detection is running");
+                            const auto& id=request.at("device");RGBControllerInterface* found=nullptr;
+                            for(auto* c:resources->GetRGBControllers())if(c->GetName()==id.at("name")&&c->GetSerial()==id.at("serial")&&c->GetLocation()==id.at("location")){if(found)throw std::runtime_error("Ambiguous device");found=c;}
+                            if(!found)throw std::runtime_error("Device disconnected");
+                            auto* device_animation=dynamic_cast<RGBController_SkyloongGK68HEPro*>(found);
+                            if(!device_animation||!device_animation->SupportsDeviceAnimation())throw std::runtime_error("This device does not support stock on-device animation");
+                            const auto& request_frames=request.at("frames"),delays=request.at("delayTicks");
+                            if(!request_frames.is_array()||request_frames.size()<2||request_frames.size()>255||!delays.is_array()||delays.size()!=request_frames.size())throw std::runtime_error("Invalid on-device animation");
+                            std::vector<std::vector<RGBColor>> frames;std::vector<unsigned short> delay_ticks;
+                            frames.reserve(request_frames.size());delay_ticks.reserve(delays.size());
+                            for(size_t frame_index=0;frame_index<request_frames.size();frame_index++)
+                            {
+                                const auto& source=request_frames[frame_index];
+                                if(!source.is_array()||source.size()!=device_animation->GetDeviceAnimationLEDCount())throw std::runtime_error("Animation frame has an invalid LED count");
+                                std::vector<RGBColor> frame;frame.reserve(source.size());
+                                for(const auto& color:source){if(!color.is_number_integer()||color.get<int64_t>()<0||color.get<int64_t>()>0xffffff)throw std::runtime_error("Animation contains an invalid color");frame.push_back(color.get<RGBColor>());}frames.push_back(std::move(frame));
+                                const auto& delay=delays[frame_index];if(!delay.is_number_integer()||delay.get<int64_t>()<1||delay.get<int64_t>()>65535)throw std::runtime_error("Animation contains an invalid frame delay");delay_ticks.push_back(delay.get<unsigned short>());
+                            }
+                            FlushLumenFrames(resources);
+                            if(!device_animation->UploadDeviceAnimation(frames,delay_ticks))throw std::runtime_error("The keyboard rejected the on-device animation upload");
+                            result={{"frames",frames.size()},{"durationMs",std::accumulate(delay_ticks.begin(),delay_ticks.end(),0u)*10u}};
                         }
                         else if(method == "devices.flush"){FlushLumenFrames(resources);result=true;}
                         else if(method == "devices.prepare" || method == "devices.frame" || method == "devices.restore")

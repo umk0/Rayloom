@@ -6,6 +6,7 @@ import ts from 'typescript';
 import * as spatial from '../shared/spatial.mjs';
 import * as availability from '../shared/device-visibility.mjs';
 import * as ports from '../shared/device-port-groups.mjs';
+import * as deviceDedup from '../shared/device-dedup.mjs';
 
 const source=ts.transpileModule(readFileSync(new URL('../src/mantine/DevicesScreen.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const plain=value=>JSON.parse(JSON.stringify(value));
@@ -18,6 +19,7 @@ const button=(tree,label)=>find(tree,node=>node.type==='Button'&&(words(node)===
 const cards=tree=>nodes(tree).filter(node=>node.props?.className==='ray-port-card');
 const previews=tree=>nodes(tree).filter(node=>node.type==='DeviceLayoutPreview');
 const accordion=tree=>find(tree,node=>node.props?.className==='ray-device-list');
+const rememberedAccordion=tree=>find(tree,node=>node.props?.className==='ray-remembered-devices');
 
 function device(serial='board-1'){
  const sizes=[2,4,3,1,5],names=['Встроенная подсветка','ARGB 1','ARGB 2','RGB Header','ARGB 3'];let start=0;
@@ -48,9 +50,9 @@ function harness({hardware=device(),catalog=async()=>({devices:[],layouts:[]})}=
   useEffect(effect,deps){const i=cursor++,old=slots[i];if(!old||deps.some((value,j)=>!Object.is(value,old.deps[j])))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:effect()};});}
  };
  const ui=new Proxy({Accordion:{Item:'Accordion.Item',Control:'Accordion.Control',Panel:'Accordion.Panel'},ScrollArea:{Autosize:'ScrollArea.Autosize'}},{get:(target,key)=>target[key]??String(key)}),jsx=(type,props)=>({type,props});
-  const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':ui,'lucide-react':ui,'../../shared/spatial.mjs':spatial,'../../shared/device-visibility.mjs':availability,'../../shared/device-port-groups.mjs':ports,'./StudioControls':{RayloomDisclosure:'RayloomDisclosure',RayloomSwitch:'RayloomSwitch'},'./DeviceLayoutPreview':{DeviceLayoutPreview:'DeviceLayoutPreview'},'./devices.css':{}};
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':ui,'lucide-react':ui,'../../shared/spatial.mjs':spatial,'../../shared/device-dedup.mjs':deviceDedup,'../../shared/device-visibility.mjs':availability,'../../shared/device-port-groups.mjs':ports,'./StudioControls':{RayloomDisclosure:'RayloomDisclosure',RayloomSwitch:'RayloomSwitch'},'./DeviceLayoutPreview':{DeviceLayoutPreview:'DeviceLayoutPreview'},'./devices.css':{}};
  const exports={};vm.runInNewContext(source,{exports,require:name=>{if(!(name in modules))throw Error('Unexpected import '+name);return modules[name];},Set,Map,console,window:{rayloom:{studio:async(method,args)=>{calls.studio.push({method,args});return method==='catalog'?catalog():{};}}}});
- const render=()=>{let tree,count=0;do{cursor=0;changed=false;effects=[];tree=expand(exports.DevicesScreen({s,onGroups:()=>{calls.groups++;},onInspect:id=>calls.inspect.push(id),onLayout:id=>calls.layout.push(id)}));effects.splice(0).forEach(effect=>effect());}while(changed&&++count<10);assert(count<10,'effects converge');return tree;};
+ const render=()=>{let tree,count=0;do{cursor=0;changed=false;effects=[];tree=expand(exports.DevicesScreen({s,onGroups:()=>{calls.groups++;},onInspect:id=>calls.inspect.push(id),onLayout:(id,opener)=>calls.layout.push({id,opener})}));effects.splice(0).forEach(effect=>effect());}while(changed&&++count<10);assert(count<10,'effects converge');return tree;};
  const setDevices=(devices,remembered=[])=>{s.devices=devices;s.rememberedDevices=remembered;s.liveDevices=new Map(devices.map(value=>[spatial.deviceKey(value),value]));};
  return {s,calls,tasks,render,setDevices,lateWrites:()=>lateWrites,unmount:()=>{slots.forEach(slot=>slot?.cleanup?.());unmounted=true;}};
 }
@@ -74,18 +76,19 @@ test('split components share one zone card while retaining separate layouts and 
 });
 
 test('each zone action targets its selected component id, never its controller or a neighbour',async()=>{
- const h=harness(),tree=h.render();for(const component of h.s.layout.components){
-  button(tree,'Макет порта '+component.name).props.onClick();button(tree,'Настроить порт '+component.name).props.onClick();button(tree,'Подсветить порт '+component.name).props.onClick();
+ const h=harness(),tree=h.render(),openers=new Map();for(const component of h.s.layout.components){
+  const opener={focus(){}};openers.set(component.id,opener);
+  button(tree,'Макет порта '+component.name).props.onClick({currentTarget:opener});button(tree,'Настроить порт '+component.name).props.onClick();button(tree,'Подсветить порт '+component.name).props.onClick();
  }
  await Promise.all(h.tasks);const ids=h.s.layout.components.map(component=>component.id);
- assert.deepEqual(h.calls.layout,ids);assert.deepEqual(h.calls.inspect,ids);assert.deepEqual(h.calls.identify,ids);assert.equal(h.calls.toggle.length,0);assert.equal(h.calls.studio.length,0);
+ assert.deepEqual(h.calls.layout,ids.map(id=>({id,opener:openers.get(id)})));assert.deepEqual(h.calls.inspect,ids);assert.deepEqual(h.calls.identify,ids);assert.equal(h.calls.toggle.length,0);assert.equal(h.calls.studio.length,0);
 });
 
-test('offline-only controllers keep their remembered zone layouts and never show no devices found',()=>{
+test('offline-only controllers move to a compact remembered list instead of occupying the live device list',()=>{
  const h=harness(),hardware=h.s.devices[0],remembered={...spatial.identity(hardware),index:-1,ledCount:0,colors:[],zoneCount:0};h.setDevices([],[remembered]);
- const tree=h.render();assert.equal(cards(tree).length,5);assert.equal(previews(tree).length,5);assert.doesNotMatch(words(tree),/Устройства пока не найдены|Ищем оборудование/);
- for(const preview of previews(tree)){assert.equal(preview.props.device,undefined);assert.equal(preview.props.available,false);assert.equal(button(tree,'Подсветить порт '+preview.props.component.name).props.disabled,true);assert.equal(button(tree,'Макет порта '+preview.props.component.name).props.disabled,false);}
- assert.match(words(tree),/Не подключено/);assert.match(words(tree),/макеты и настройки сохранены/);
+ let tree=h.render();assert.equal(cards(tree).length,0);assert.equal(previews(tree).length,0);assert.doesNotMatch(words(tree),/Устройства пока не найдены|Ищем оборудование/);
+ const offline=rememberedAccordion(tree);assert.equal(offline.props.value,null);assert.match(words(offline),/Ранее подключённые/);assert.match(words(offline),/Не подключено/);assert.match(words(offline),/Board/);
+ offline.props.onChange('remembered');tree=h.render();assert.equal(rememberedAccordion(tree).props.value,'remembered');assert.equal(cards(tree).length,0);assert.equal(previews(tree).length,0);
 });
 
 test('disabled components retain their geometry and pass enabled=false to the preview',()=>{
@@ -115,9 +118,10 @@ test('user collapse persists across device polling; each newly discovered contro
  h.setDevices([first,{...second}]);assert.deepEqual(plain(accordion(h.render()).props.value),[]);h.setDevices([first]);h.render();h.setDevices([first,second]);assert.deepEqual(plain(accordion(h.render()).props.value),[]);
 });
 
-test('online to remembered transition preserves a collapsed controller without hiding its saved zone cards',()=>{
+test('online to remembered transition keeps the live accordion collapse state and replaces cards with a compact record',()=>{
  const h=harness(),first=h.s.devices[0];accordion(h.render()).props.onChange([]);h.render();h.setDevices([],[{...spatial.identity(first),index:-1,ledCount:0,colors:[],zoneCount:0}]);
- const tree=h.render();assert.deepEqual(plain(accordion(tree).props.value),[]);assert.equal(cards(tree).length,5);assert.doesNotMatch(words(tree),/Устройства пока не найдены/);
+ let tree=h.render();assert.equal(cards(tree).length,0);assert.match(words(rememberedAccordion(tree)),/Ранее подключённые/);assert.doesNotMatch(words(tree),/Устройства пока не найдены/);
+ h.setDevices([first]);tree=h.render();assert.deepEqual(plain(accordion(tree).props.value),[]);
 });
 
 test('sparse native indices and an unconfigured zone remain separate from saved stale components',()=>{

@@ -29,10 +29,7 @@ MAJOR       = 1
 MINOR       = 1
 SUFFIX      =
 
-SHORTHASH   = $$system("git rev-parse --short=7 HEAD")
-LASTTAG     = "release_"$$MAJOR"."$$MINOR
-COMMAND     = "git rev-list --count "$$LASTTAG"..HEAD"
-COMMITS     = $$system($$COMMAND)
+!include(../scripts/native-metadata.pri): error(Cannot load Rayloom native metadata)
 
 VERSION_NUM = $$MAJOR"."$$MINOR"."$$COMMITS
 VERSION_STR = $$MAJOR"."$$MINOR
@@ -63,23 +60,6 @@ TEMPLATE    = app
 QT += network
 SOURCES += lumen/LumenHost.cpp
 INCLUDEPATH += lumen
-
-#-----------------------------------------------------------------------------------------------#
-# Automatically generated build information                                                     #
-#-----------------------------------------------------------------------------------------------#
-win32:BUILDDATE         = $$system(date /t)
-linux:BUILDDATE         = $$system(date -R -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}")
-freebsd:BUILDDATE       = $$system(date -j -R -r "${SOURCE_DATE_EPOCH:-$(date +%s)}")
-macx:BUILDDATE          = $$system(date -j -R -r "${SOURCE_DATE_EPOCH:-$(date +%s)}")
-GIT_COMMIT_ID           = $$system(git log -n 1 --pretty=format:"%H")
-GIT_COMMIT_DATE         = $$system(git log -n 1 --pretty=format:"%ci")
-
-unix {
-    GIT_BRANCH          = $$system(sh scripts/git-get-branch.sh)
-}
-else {
-    GIT_BRANCH          = $$system(powershell -ExecutionPolicy Bypass -File scripts/git-get-branch.ps1)
-}
 
 DEFINES +=                                                                                      \
     VERSION_STRING=\\"\"\"$$VERSION_STR\\"\"\"                                                  \
@@ -340,7 +320,6 @@ win32:INCLUDEPATH +=                                                            
     dependencies/display-library/include                                                        \
     dependencies/hidapi-hotplug-win/include                                                     \
     dependencies/libusb-1.0.27/include                                                          \
-    dependencies/mbedtls-3.2.1/include                                                          \
     dependencies/NVFC                                                                           \
     dependencies/PawnIO                                                                         \
     i2c_smbus/Windows                                                                           \
@@ -390,6 +369,10 @@ win32:HEADERS +=                                                                
     SuspendResume/SuspendResume_Windows.h                                                       \
 
 win32:contains(QMAKE_TARGET.arch, x86_64) {
+    MBEDTLS_BUILD = $$clean_path($$PWD/../tooling/mbedtls)
+    !exists($$MBEDTLS_BUILD/lib/mbedtls.lib):error(Build Mbed TLS with scripts/build-core.cmd.)
+    INCLUDEPATH += "$$MBEDTLS_BUILD/include"
+    PRE_TARGETDEPS += "$$MBEDTLS_BUILD/lib/mbedtls.lib" "$$MBEDTLS_BUILD/lib/mbedx509.lib" "$$MBEDTLS_BUILD/lib/mbedcrypto.lib"
     win32:SOURCES +=                                                                            \
         i2c_smbus/Windows/i2c_smbus_pawnio.cpp                                                  \
         super_io/super_io_pawnio.cpp                                                            \
@@ -397,13 +380,15 @@ win32:contains(QMAKE_TARGET.arch, x86_64) {
     LIBS +=                                                                                     \
         -lws2_32                                                                                \
         -liphlpapi                                                                              \
+        -lbcrypt                                                                               \
         -L"$$PWD/dependencies/libusb-1.0.27/VS2019/MS64/dll" -llibusb-1.0                       \
         -L"$$PWD/dependencies/hidapi-hotplug-win/x64/" -lhidapi-hotplug                         \
-        -L"$$PWD/dependencies/mbedtls-3.2.1/lib/x64/" -lmbedcrypto -lmbedtls -lmbedx509         \
+        -L"$$MBEDTLS_BUILD/lib" -lmbedtls -lmbedx509 -lmbedcrypto                                 \
         -L"$$PWD/dependencies/PawnIO/" -lPawnIOLib                                              \
 }
 
 win32:contains(QMAKE_TARGET.arch, x86) {
+    INCLUDEPATH += dependencies/mbedtls-3.2.1/include
     win32:SOURCES +=                                                                            \
         super_io/super_io.cpp                                                                   \
 

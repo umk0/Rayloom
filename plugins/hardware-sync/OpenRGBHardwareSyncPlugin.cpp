@@ -23,6 +23,7 @@ OpenRGBHardwareSyncPlugin::~OpenRGBHardwareSyncPlugin()
     if(hm)
     {
         delete hm;
+        hm = nullptr;
     }
 }
 
@@ -74,7 +75,19 @@ void OpenRGBHardwareSyncPlugin::Load(OpenRGBPluginAPIInterface* api_interface_pt
 
     if(can_load)
     {
+#ifdef _WIN32
+        try
+        {
+            hm = new HardwareMeasure();
+        }
+        catch(const std::exception& error)
+        {
+            can_load = false;
+            LOG_ERROR("[OpenRGBHardwareSyncPlugin] Unable to initialize Windows sensors: %s", error.what());
+        }
+#else
         hm = new HardwareMeasure();
+#endif
     }
 }
 

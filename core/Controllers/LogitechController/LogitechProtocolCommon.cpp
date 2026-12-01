@@ -592,7 +592,7 @@ int logitech_device::getDeviceFeatureList()
 
         longFAPrequest get_features;
         get_features.init(device_index, feature_index, LOGITECH_CMD_FEATURE_SET_GET_ID);
-        for(std::size_t i = 1; feature_list.size() < feature_count; i++ )
+        for(std::size_t i = 1; i <= feature_count; i++ )
         {
             get_features.data[0] = (uint8_t)i;
             hid_write(dev_use2, get_features.buffer, get_features.size());

@@ -1,9 +1,13 @@
 import net from 'node:net';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {StringDecoder} from 'node:string_decoder';
+import {installProvider,providerFile,providerStatus} from '../shared/sensor-provider.mjs';
+import {nativePluginFiles,nativePluginFile} from '../shared/native-plugin-files.mjs';
+import {pipePath} from './runtime-wire.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 
 export class CoreClient {
@@ -12,29 +16,43 @@ export class CoreClient {
     this.root = root; this.runtime = runtime; this.virtual = preview || virtual; this.preview = preview;
     this.originalPlugin = originalPlugin;
     this.allPlugins = allPlugins && !originalPlugin && !preview;
-    this.pipe = `rayloom-${randomUUID()}`; this.token = randomUUID();
+    const name=`rayloom-${randomUUID()}`;
+    this.pipe=process.platform==='linux'?path.join(os.tmpdir(),name):name;
+    this.token=randomUUID();
   }
   async start() {
-    fs.mkdirSync(path.join(this.runtime, 'plugins'), {recursive:true});
     fs.mkdirSync(path.join(this.runtime, 'plugins','settings','effect-profiles'), {recursive:true});
     const upgraded=path.join(this.root,'plugins','effects','release','RayloomEffectsPlugin.dll');
-    const source = this.originalPlugin ? path.join(this.root, 'downloads', 'OpenRGBEffectsPlugin.dll') : fs.existsSync(upgraded)?upgraded:path.join(this.root, 'plugins','effects','release','OpenRGBEffectsPlugin.dll');
-    if (!fs.existsSync(source)) throw new Error('Effects Plugin DLL is missing; run the dependency bootstrap.');
-    fs.copyFileSync(source, path.join(this.runtime,'plugins','OpenRGBEffectsPlugin.dll'));
-    if(this.allPlugins)for(const dir of ['scheduler','http-hook','e131','hardware-sync','visual-map','skin']){
-      const release=path.join(this.root,'plugins',dir,'release');
-      const binaries=fs.existsSync(release)?fs.readdirSync(release).filter(n=>/^OpenRGB.*Plugin\.dll$/.test(n)):[];
-      if(!binaries.length)throw new Error(`Native plugin ${dir} is not built; run scripts/build-plugin.cmd ${dir}.`);
-      for(const name of binaries)fs.copyFileSync(path.join(release,name),path.join(this.runtime,'plugins',name));
+    const effects=nativePluginFile('effects');
+    const source = this.originalPlugin ? path.join(this.root, 'downloads', effects) : fs.existsSync(upgraded)?upgraded:path.join(this.root, 'plugins','effects','release',effects);
+    const candidates=[source];
+    if(this.allPlugins)for(const dir of Object.keys(nativePluginFiles)){
+      if(dir!=='effects')candidates.push(path.join(this.root,'plugins',dir,'release',nativePluginFile(dir)));
     }
-    const executable = path.join(this.root,'core','release','Rayloom-Core.exe');
-    if (!fs.existsSync(executable)) throw new Error('Native core is not built. Run scripts/build-core.cmd.');
-    const wrapper=path.join(this.root,'downloads','lhwm-wrapper.dll');
-    if(this.allPlugins&&!this.virtual&&fs.existsSync(wrapper))fs.copyFileSync(wrapper,path.join(path.dirname(executable),'lhwm-wrapper.dll'));
+    const root=fs.realpathSync(this.root);
+    const plugins=candidates.map(file=>{
+      const stat=fs.lstatSync(file,{throwIfNoEntry:false});
+      if(!stat?.isFile())throw Error(`Missing or invalid bundled plugin: ${path.basename(file)}`);
+      const resolved=fs.realpathSync(file);
+      const relative=path.relative(root,resolved);
+      if(relative.startsWith('..'+path.sep)||path.isAbsolute(relative))throw Error('Bundled plugin is outside the Rayloom installation');
+      return resolved;
+    });
+    const linux=process.platform==='linux';
+    const executable=path.join(this.root,'core','release',linux?'rayloom-core':'Rayloom-Core.exe');
+    if (!fs.existsSync(executable)) throw new Error('Native core is not built. Run '+(linux?'scripts/build-linux.sh.':'scripts/build-core.cmd.'));
+    const wrapper=path.join(this.root,'downloads',providerFile);
+    const activeProvider=path.join(path.dirname(executable),providerFile);
+    if(!linux&&this.allPlugins&&!this.virtual&&!fs.existsSync(activeProvider)&&providerStatus(wrapper)==='installed')installProvider(wrapper,activeProvider);
     this.log = fs.openSync(path.join(this.runtime,'core.log'),'w');
     this.child = spawn(executable, ['--gui','--noautoconnect',...(this.virtual ? ['--nodetect'] : []),'--config',this.runtime,'--loglevel','6'], {
       cwd:path.dirname(executable), windowsHide:true, stdio:['ignore',this.log,this.log],
-      env:{...process.env,RAYLOOM_CORE_PIPE:this.pipe,RAYLOOM_CORE_TOKEN:this.token,RAYLOOM_VIRTUAL_DEVICE:this.virtual?'1':'0',RAYLOOM_EFFECT_PREVIEW:this.preview?'1':'0'}
+      env:{
+        ...process.env,RAYLOOM_CORE_PIPE:this.pipe,RAYLOOM_CORE_TOKEN:this.token,RAYLOOM_MANAGED_PLUGINS:JSON.stringify(plugins),
+        RAYLOOM_VIRTUAL_DEVICE:this.virtual?'1':'0',RAYLOOM_EFFECT_PREVIEW:this.preview?'1':'0',
+        // The bundled Hardware Sync plugin reads this name when selecting its sensor provider.
+        LUMEN_VIRTUAL_DEVICE:this.virtual?'1':'0'
+      }
     });
     this.child.once('error', e => {this.failure=e;this.exited=true;this.rejectAll(e);});
     this.child.once('exit', (code,signal) => {this.exited=true;this.exitCode=code;this.exitSignal=signal;this.failure=new Error(`Native core exited (${code ?? signal}); see ${this.runtime}/core.log`);this.rejectAll(this.failure);});
@@ -42,14 +60,19 @@ export class CoreClient {
     while(Date.now()<deadline && !this.exited) {
       try {
         this.socket = await new Promise((resolve,reject) => {
-          const socket=net.connect(`\\\\.\\pipe\\${this.pipe}`);
+          const socket=net.connect(pipePath(this.pipe));
           socket.once('connect',()=>{socket.removeListener('error',reject);resolve(socket);});
           socket.once('error',reject);
         });
         this.socket.on('data', chunk=>this.receive(chunk));
         this.socket.on('error',e=>this.rejectAll(e));
         this.socket.on('close',()=>this.rejectAll(new Error('Native core disconnected')));
-        return await this.call('status');
+        const status=await this.call('status');
+        if(!status.managedPlugins){
+          await this.stop();
+          throw Error('Rebuild the Rayloom core to enable bundled plugin isolation.');
+        }
+        return status;
       } catch(e) { if(this.socket) throw e; await delay(150); }
     }
     throw this.failure ?? new Error('Native core startup timed out');

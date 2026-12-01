@@ -1,0 +1,24 @@
+name: Hardware compatibility
+description: Report detection or lighting problems with a specific device.
+title: "[Hardware]: "
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Manufacturer and exact model
+      description: Include hardware revision and USB VID/PID when available.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Rayloom version, OS and architecture
+    validations:
+      required: true
+  - type: textarea
+    id: detection
+    attributes:
+      label: Detection results
+      description: Say whether the device appears in Rayloom or OpenRGB, describe each affected zone, and redact serial numbers in screenshots and logs.
+    validations:
+      required: true

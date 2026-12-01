@@ -2,7 +2,7 @@
 // runtime/core, scans devices, deletes the descriptor, or forcibly kills a process.
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {RuntimeConnection} from '../desktop/runtime-wire.mjs';
 
@@ -67,7 +67,7 @@ export async function stopBackgroundRuntime({dataDir,evidenceFile=path.join(root
   } finally {client.close();}
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href) {
+if(import.meta.main) {
   const args=process.argv.slice(2),index=args.indexOf('--data');
   try {
     if(index!==0||args.length!==2)throw Error('Использование: node scripts/stop-background-runtime.mjs --data <absolute path>');

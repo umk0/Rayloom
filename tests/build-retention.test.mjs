@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {scanRendererFiles,publishRendererBuild,runRendererBuild,rendererPaths,validateRendererState} from '../shared/build-retention.mjs';
 import {buildRenderer} from '../scripts/build-renderer.mjs';
 
@@ -34,6 +35,24 @@ function assertNoScratch(root){
  for(const name of ['stage','lock','currentBackup','previousNext','previousBackup','stateNext'])assert.equal(fs.existsSync(path.join(root,rendererPaths[name])),false,name);
 }
 const generator=(root,files)=>async outDir=>{assert.equal(outDir,path.join(root,rendererPaths.stage));writeFiles(root,rendererPaths.stage,files);};
+
+test('build, setup and shutdown commands validate arguments through a Windows junction',{skip:process.platform!=='win32'},t=>{
+ const root=temporary(t),alias=path.join(root,'checkout');
+ const project=path.resolve(import.meta.dirname,'..');
+ fs.symlinkSync(project,alias,'junction');
+ for(const [script,args,message] of [
+  ['scripts/build-renderer.mjs',['--invalid-option'],/Usage: node scripts\/build-renderer\.mjs/],
+  ['scripts/bootstrap-renderer-retention.mjs',['--invalid-option'],/Usage: node scripts\/bootstrap-renderer-retention\.mjs/],
+  ['shared/install-release.mjs',['--operation','invalid'],/Unknown install operation/],
+  ['scripts/stop-background-runtime.mjs',['--invalid-option'],/node scripts\/stop-background-runtime\.mjs/]
+ ]){
+  const result=spawnSync(process.execPath,[path.join(alias,script),...args],
+    {cwd:alias,encoding:'utf8',windowsHide:true,timeout:10000});
+  assert.ifError(result.error);
+  assert.equal(result.status,1,script);
+  assert.match(result.stderr+result.stdout,message,script);
+ }
+});
 
 test('typecheck failure and partial bundle failure preserve current and previous bytes',async t=>{
  const root=fixture(t),before=protectedSnapshot(root);let bundleCalls=0;

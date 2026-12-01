@@ -1,0 +1,58 @@
+name: Windows x64 release build
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: Create an unpublished draft for the selected version tag
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+          cache: npm
+      - name: Check version tag
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") { throw 'The tag and package version must match.' }
+      - name: Set up packaging tools
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'C:\Program Files\7-Zip\7z.exe')) { choco install 7zip.install --yes --no-progress; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+          if (!(Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) { choco install nsis --yes --no-progress; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+      - name: Build and verify Windows packages
+        shell: pwsh
+        run: ./scripts/build-windows-release.ps1 -Distribution artifacts/distribution
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rayloom-windows-x64
+          path: artifacts/distribution/*
+          if-no-files-found: error
+
+  draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rayloom-windows-x64
+          path: distribution
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" distribution/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes

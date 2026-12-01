@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {CoreClient} from './core-client.mjs';
+import {nativePluginFile} from '../shared/native-plugin-files.mjs';
 import {nativeEffectSettings} from '../shared/native-effect-config.mjs';
 import {normalizeEffectParameterMap} from '../shared/effect-parameters.mjs';
 
@@ -12,7 +13,7 @@ export class NativeEffectPreviews {
  constructor(root,{idleMs=5000,Core=CoreClient}={}) {
   this.root=root;this.Core=Core;this.idleMs=Math.max(100,Math.min(idleMs,14000));
   this.chain=Promise.resolve();this.pending=0;this.cache=new Map();this.closed=false;
-  this.version=createHash('sha256').update(fs.readFileSync(path.join(root,'plugins','effects','release','OpenRGBEffectsPlugin.dll'))).digest('hex');
+  this.version=createHash('sha256').update(fs.readFileSync(path.join(root,'plugins','effects','release',nativePluginFile('effects')))).digest('hex');
  }
  enqueue(fn) {
   if(this.closed)return Promise.reject(Error('Effect previews are closed'));

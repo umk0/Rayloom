@@ -24,13 +24,13 @@ public static class LumenProcessToken {
 }
 '@
 
-$lumenProcesses = @(Get-CimInstance Win32_Process | Where-Object Name -match '^(LumenRGB-Core|OpenRGB|SignalRgb)\.exe$' | ForEach-Object {
+$lumenProcesses = @(Get-CimInstance Win32_Process | Where-Object Name -match '^(Rayloom-Core|LumenRGB-Core|OpenRGB|SignalRgb|AsrPolychromeRGB)\.exe$' | ForEach-Object {
     [ordered]@{name=$_.Name; pid=$_.ProcessId; elevation=[LumenProcessToken]::Elevation($_.ProcessId)}
 })
 $lumenDrivers = @(Get-CimInstance Win32_SystemDriver | Where-Object Name -match 'PawnIO|WinRing|inpout' | Select-Object Name,State,StartMode)
 $lumenMemory = @(Get-CimInstance Win32_PhysicalMemory | Select-Object Manufacturer,PartNumber,Capacity,Speed,ConfiguredClockSpeed)
 $lumenDevices = @(Get-PnpDevice -PresentOnly | Where-Object {
-    $_.InstanceId -match 'VID_05AC&PID_024F' -or $_.FriendlyName -match 'SMBus'
+    $_.InstanceId -match 'VID_(05AC&PID_024F|26CE&PID_01A2)' -or $_.FriendlyName -match 'SMBus'
 } | ForEach-Object {
     $lumenDevice = $_
     $lumenProperties = @{}

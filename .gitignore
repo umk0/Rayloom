@@ -2,6 +2,7 @@ node_modules/
 dist/
 build-history/
 release-history/
+.rayloom-artifacts.local.json
 # Bundled binaries and the portable runtime/user-data profile are local only.
 runtime/
 downloads/

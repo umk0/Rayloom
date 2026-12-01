@@ -34,6 +34,15 @@
 
 namespace hueplusplus
 {
+namespace detail
+{
+// Keep header diagnostics independent of the checkout directory.
+constexpr const char* resourceListFile()
+{
+    return "hueplusplus/ResourceList.h";
+}
+}
+
 //! \brief Handles a list of a certain API resource
 //! \tparam Resource Resource type that is in the list
 //! \tparam IdT Type of the resource id. int or std::string
@@ -129,7 +138,7 @@ public:
         std::string key = maybeToString(id);
         if (!state.count(key))
         {
-            throw HueException(FileInfo {__FILE__, __LINE__, __func__}, "Resource id is not valid");
+            throw HueException(FileInfo {detail::resourceListFile(), __LINE__, __func__}, "Resource id is not valid");
         }
         return construct(id, state[key]);
     }
@@ -163,7 +172,7 @@ public:
     {
         std::string requestPath = path + maybeToString(id);
         nlohmann::json result = stateCache->getCommandAPI().DELETERequest(
-            requestPath, nlohmann::json::object(), FileInfo {__FILE__, __LINE__, __func__});
+            requestPath, nlohmann::json::object(), FileInfo {detail::resourceListFile(), __LINE__, __func__});
         bool success = utils::safeGetMember(result, 0, "success") == requestPath + " deleted";
         return success;
     }
@@ -214,7 +223,7 @@ private:
     {
         if (!factory)
         {
-            throw HueException(FileInfo {__FILE__, __LINE__, __func__},
+            throw HueException(FileInfo {detail::resourceListFile(), __LINE__, __func__},
                 "Resource is not constructable with default parameters, but no factory given");
         }
         return factory(id, state, sharedState ? stateCache : std::shared_ptr<APICache>());
@@ -253,12 +262,12 @@ public:
         if (deviceIds.empty())
         {
             this->stateCache->getCommandAPI().POSTRequest(
-                requestPath, nlohmann::json::object(), FileInfo {__FILE__, __LINE__, __func__});
+                requestPath, nlohmann::json::object(), FileInfo {detail::resourceListFile(), __LINE__, __func__});
         }
         else
         {
             this->stateCache->getCommandAPI().POSTRequest(
-                requestPath, nlohmann::json {{"deviceid", deviceIds}}, FileInfo {__FILE__, __LINE__, __func__});
+                requestPath, nlohmann::json {{"deviceid", deviceIds}}, FileInfo {detail::resourceListFile(), __LINE__, __func__});
         }
     }
 
@@ -266,7 +275,7 @@ public:
     NewDeviceList getNewDevices() const
     {
         nlohmann::json response = this->stateCache->getCommandAPI().GETRequest(
-            this->path + "new", nlohmann::json::object(), FileInfo {__FILE__, __LINE__, __func__});
+            this->path + "new", nlohmann::json::object(), FileInfo {detail::resourceListFile(), __LINE__, __func__});
         return NewDeviceList::parse(response);
     }
 
@@ -301,7 +310,7 @@ public:
         // Remove slash
         requestPath.pop_back();
         nlohmann::json response = this->stateCache->getCommandAPI().POSTRequest(
-            requestPath, params.getRequest(), FileInfo {__FILE__, __LINE__, __func__});
+            requestPath, params.getRequest(), FileInfo {detail::resourceListFile(), __LINE__, __func__});
         nlohmann::json id = utils::safeGetMember(response, 0, "success", "id");
         if (id.is_string())
         {
@@ -342,7 +351,7 @@ public:
         std::string key = this->maybeToString(id);
         if (!state.count(key) && id != 0)
         {
-            throw HueException(FileInfo {__FILE__, __LINE__, __func__}, "Resource id is not valid");
+            throw HueException(FileInfo {detail::resourceListFile(), __LINE__, __func__}, "Resource id is not valid");
         }
         return this->construct(id, id == 0 ? nlohmann::json {nullptr} : state[key]);
     }

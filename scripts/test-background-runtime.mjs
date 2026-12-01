@@ -2,6 +2,7 @@
 // Uses an isolated configuration directory; never changes startup or physical RGB.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
@@ -11,10 +12,18 @@ import {RuntimeConnection} from '../desktop/runtime-wire.mjs';
 import {discoverLayout,deviceKey} from '../shared/spatial.mjs';
 import {effectProfile,effectsId} from '../desktop/effects.mjs';
 
-const root=path.resolve(import.meta.dirname,'..');
+const repo=path.resolve(import.meta.dirname,'..');
+const packageRoot=process.argv[2]?path.resolve(process.argv[2]):null;
+const root=packageRoot?path.join(packageRoot,'app'):repo;
 const directory=fs.mkdtempSync(path.join(os.tmpdir(),'lumen-background-virtual-'));
 fs.writeFileSync(path.join(directory,'app-settings.json'),JSON.stringify({mode:'virtual',autoStart:false,continueOnClose:true}));
 const report={started:new Date().toISOString(),directory,physicalHardwareTested:false,checks:[]};
+const reportFile=packageRoot?path.join(repo,'artifacts','background-packaged',report.started.replace(/[:.]/g,'-')+'.json'):
+ path.join(repo,'artifacts','background-integration.json');
+if(packageRoot){
+ report.packageManifestSHA256=createHash('sha256').update(fs.readFileSync(path.join(packageRoot,'release.json'))).digest('hex');
+ fs.mkdirSync(path.dirname(reportFile),{recursive:true});
+}
 let client;
 const check=async(name,action)=>{await action();report.checks.push(name);console.log('PASS',name);};
 const wait=async(label,read,timeout=15000)=>{const deadline=Date.now()+timeout;while(Date.now()<deadline){const value=await read();if(value)return value;await delay(80);}throw Error('Timeout: '+label);};
@@ -46,6 +55,8 @@ try{
  let layout=discoverLayout(await devices()).layout;assert(layout.components.length);await studio('save',{layout});
  await check('detached builtin output continues with zero UI connections and reconnects to the same owner',async()=>{
   await studio('play',{config:{effect:'solid',color:0x234567,brightness:100,fps:60}});await delay(200);const before=await studio();client.close();client=null;await delay(500);await connect();
+  let preview;client.once('preview',value=>{preview=value;});
+  await wait('preview resumes on the reconnected client',()=>preview?.devices?.length);
   const owner=await client.call('runtime.state'),after=await studio();assert.equal(owner.pid,initial.pid);assert(after.running);assert(after.frame>before.frame);assert.equal(owner.htmlRenderer,false);assert((await devices()).every(d=>d.colors.every(c=>c===0x234567)));report.builtinNodeRssBytes=owner.memory.rss;
  });
  await check('startup settings reload leaves the active scene and owner intact',async()=>{
@@ -161,5 +172,5 @@ try{
 }catch(error){report.passed=false;report.error=error.stack;console.error(error);process.exitCode=1;}
 finally{
  try{await shutdown();}catch(error){report.cleanupError=error.message;console.error('Cleanup:',error.message);process.exitCode=1;client?.close();}
- report.finished=new Date().toISOString();fs.writeFileSync(path.join(root,'artifacts','background-integration.json'),JSON.stringify(report,null,2));console.log('Report: artifacts/background-integration.json');
+ report.finished=new Date().toISOString();fs.writeFileSync(reportFile,JSON.stringify(report,null,2));console.log('Report:',reportFile);
 }

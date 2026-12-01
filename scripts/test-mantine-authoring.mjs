@@ -5,11 +5,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
+import {createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {connectRuntime} from '../desktop/runtime-client.mjs';
 import {discoverLayout} from '../shared/spatial.mjs';
 
-const require=createRequire(import.meta.url),root=path.resolve(import.meta.dirname,'..');
+const require=createRequire(import.meta.url),repo=path.resolve(import.meta.dirname,'..');
+const packageRoot=process.argv[2]?path.resolve(process.argv[2]):null;
+const root=packageRoot?path.join(packageRoot,'app'):repo;
 function playwright(){
   if(process.env.RAYLOOM_PLAYWRIGHT_MODULE)return require(process.env.RAYLOOM_PLAYWRIGHT_MODULE);
   try{return require('playwright');}catch{}
@@ -20,9 +23,10 @@ function playwright(){
   throw Error('Use RAYLOOM_PLAYWRIGHT_MODULE to select an installed Playwright package.');
 }
 const {_electron}=playwright(),runtime=fs.mkdtempSync(path.join(os.tmpdir(),'rayloom-authoring-'));
-const output=path.join(root,'output/playwright/authoring-'+new Date().toISOString().replace(/[:.]/g,'-'));
+const output=path.join(repo,'output/playwright/authoring-'+new Date().toISOString().replace(/[:.]/g,'-'));
 fs.mkdirSync(output,{recursive:true});
 const report={physicalHardwareTested:false,checks:[],pageErrors:[],consoleErrors:[],externalRequests:[]};let app,page;
+if(packageRoot)report.packageManifestSHA256=createHash('sha256').update(fs.readFileSync(path.join(packageRoot,'release.json'))).digest('hex');
 const wait=async(label,fn,timeout=15000)=>{const deadline=Date.now()+timeout;while(Date.now()<deadline){const value=await fn();if(value)return value;await delay(70);}throw Error('Timeout: '+label);};
 const check=async(name,fn)=>{await fn();report.checks.push(name);console.log('PASS',name);};
 const canvas=(method,args={})=>page.evaluate(([method,args])=>window.rayloom.canvas(method,args),[method,args]);
@@ -30,6 +34,12 @@ const studio=()=>page.evaluate(()=>window.rayloom.studio('state'));
 const snapshot=()=>page.evaluate(()=>window.rayloom.snapshot());
 const source=color=>`<!doctype html><meta property="color" label="Цвет" type="color" default="${color}"><meta property="speed" label="Скорость" type="number" min="0" max="10" default="1"><canvas width="128" height="128" id="c"></canvas><script>const context=c.getContext('2d');function draw(){context.fillStyle=window.rayloomEffect.getState().parameters.color;context.fillRect(0,0,128,128);requestAnimationFrame(draw)}draw();</script>`;
 const nav=name=>page.locator('.ray-navigation').getByRole('button',{name,exact:true}).click();
+const enterColor=async value=>{
+  const input=page.getByRole('textbox',{name:'Цвет',exact:true});
+  await input.press('ControlOrMeta+A');
+  await input.pressSequentially(value);
+  await input.press('Tab');
+};
 const editCode=async(value)=>{
   const input=page.locator('.monaco-editor').getByRole('textbox').first();await input.focus();await input.press('ControlOrMeta+A');
   // Use the editor's real paste handler, not CDP insertText: native EditContext
@@ -39,12 +49,14 @@ const editCode=async(value)=>{
 
 try{
   const env={...process.env,RAYLOOM_MODE:'virtual',RAYLOOM_USER_DATA:runtime};delete env.ELECTRON_RUN_AS_NODE;delete env.RAYLOOM_UI;delete env.RAYLOOM_SCREENSHOT;
-  app=await _electron.launch({executablePath:process.platform==='win32'?path.join(root,'node_modules/electron/dist/electron.exe'):require('electron'),args:[root],cwd:root,env,timeout:60000});
+  const executablePath=packageRoot?path.join(packageRoot,'electron/electron.exe'):
+    process.platform==='win32'?path.join(root,'node_modules/electron/dist/electron.exe'):require('electron');
+  app=await _electron.launch({executablePath,args:[root],cwd:root,env,timeout:60000});
   page=await app.firstWindow();page.setDefaultTimeout(15000);
   page.on('pageerror',error=>report.pageErrors.push(error.message));
   page.on('console',message=>{if(message.type()==='error')report.consoleErrors.push(message.text().slice(0,800));});
   page.on('request',request=>{if(/^https?:/.test(request.url()))report.externalRequests.push(request.url());});
-  await wait('virtual devices',async()=>{const state=await snapshot();return state.mode==='virtual'&&state.status?.virtual&&state.status?.pluginsReady&&!state.starting;},60000);
+  await wait('virtual devices',async()=>{const state=await snapshot();if(state.error)throw Error(state.error);return state.mode==='virtual'&&state.status?.virtual&&state.status?.pluginsReady&&!state.starting;},60000);
   assert.equal(path.resolve(await app.evaluate(({app})=>app.getPath('userData'))),path.resolve(runtime));
   await app.evaluate(({ipcMain})=>{const original=ipcMain._invokeHandlers.get('rayloom:canvas');globalThis.__authoringCalls=[];ipcMain.removeHandler('rayloom:canvas');ipcMain.handle('rayloom:canvas',(event,method,args)=>{if(method!=='state')globalThis.__authoringCalls.push({method,args});return original(event,method,args);});});
   const devices=(await snapshot()).devices,{layout}=discoverLayout(devices);
@@ -81,7 +93,7 @@ try{
     await wait('editor preview selected',async()=>{const state=await canvas('state',{target:'preview'});return state.name==='Monaco regression'&&state.frames>3;});
     await delay(900);assert.equal((await canvas('state',{target:'output'})).name,'Output A');
     await page.getByText('Только экран',{exact:true}).waitFor();await page.getByAltText('Последний кадр Canvas-эффекта').waitFor();
-    await page.getByRole('textbox',{name:'Цвет',exact:true}).fill('#abcdef');
+    await enterColor('#abcdef');
     await wait('preview parameter applied',async()=>(await canvas('state',{target:'preview'})).parameters.color==='#abcdef');
     assert.equal((await canvas('state',{target:'output'})).parameters.color,'#ff0000');
     await page.getByRole('button',{name:'Стоп',exact:true}).click();
@@ -108,7 +120,7 @@ try{
       });
     });
     await wait('held poll',()=>app.evaluate(()=>!!globalThis.__canvasRace.release));
-    await page.getByRole('textbox',{name:'Цвет',exact:true}).fill('#203040');
+    await enterColor('#203040');
     await app.evaluate(()=>globalThis.__canvasRace.release());
     const speed=page.getByRole('textbox',{name:'Скорость',exact:true});await speed.fill('4');await speed.press('Tab');
     await wait('both edits retained',async()=>{const state=await canvas('state',{target:'preview'});return state.parameters.color==='#203040'&&state.parameters.speed===4;});

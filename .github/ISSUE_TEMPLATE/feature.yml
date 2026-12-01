@@ -1,0 +1,16 @@
+name: Feature or translation request
+description: Propose an improvement, platform change or translation.
+title: "[Proposal]: "
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would you like to do?
+      description: Describe the workflow or language and the outcome you want.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Include examples or how you could help test or review the change.

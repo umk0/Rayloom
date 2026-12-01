@@ -1,17 +1,22 @@
-const {app,BrowserWindow,ipcMain,Tray,Menu,nativeImage,dialog}=require('electron');
+const {app,BrowserWindow,ipcMain,Tray,Menu,nativeImage,dialog,shell,screen}=require('electron');
 const path=require('node:path');
 const fs=require('node:fs');
+const {createHash}=require('node:crypto');
 const {resolveUserDataPath}=require('./user-data-path.cjs');
-let core,studio,runtimeClient,canvasRuntime,nativeEffectPreviews,window,tray,stopping=false,quitEngine=false,startupError=null,coreReady=false,runtimeChanging=false,runtimeInfo=null,updateService,pendingUpdateExe=null;
+const {openLauncher}=require('./launcher/window.cjs');
+let core,studio,runtimeClient,canvasRuntime,nativeEffectPreviews,window,tray,stopping=false,quitEngine=false,startupError=null,coreReady=false,runtimeChanging=false,runtimeInfo=null,updateService,pendingUpdate=null;
 const root=path.resolve(__dirname,'..');
 const effectsId='org.openrgb.openrgbeffectsplugin';
 app.setName('Rayloom');
 app.setAppUserModelId('org.rayloom.studio');
 const portableRelease=fs.existsSync(path.join(root,'portable-release.json'));
-app.setPath('userData',resolveUserDataPath({root,override:process.env.RAYLOOM_USER_DATA??process.env.LUMEN_USER_DATA,portable:portableRelease,localAppData:process.env.LOCALAPPDATA,appData:portableRelease?app.getPath('appData'):undefined}));
-const dataDir=app.getPath('userData');
+const dataDir=resolveUserDataPath({root,override:process.env.RAYLOOM_USER_DATA??process.env.LUMEN_USER_DATA,portable:portableRelease,localAppData:process.env.LOCALAPPDATA,appData:portableRelease?app.getPath('appData'):undefined});
+const {hasOpenedEditor,firstRunProfile,applyFirstRunChoices}=require('./first-run.cjs');
+const firstRun=process.platform==='win32'?firstRunProfile(dataDir,hasOpenedEditor(dataDir)):null;
+app.setPath('userData',dataDir);
 fs.mkdirSync(dataDir,{recursive:true});const settingsFile=path.join(dataDir,'app-settings.json');let appSettings={mode:'hardware'};try{appSettings={...appSettings,...JSON.parse(fs.readFileSync(settingsFile,'utf8'))};}catch{}
 let modeChanging=false;
+let startupLauncher,startupTimer;
 let mode=process.env.RAYLOOM_MODE??process.env.LUMEN_MODE??((process.env.RAYLOOM_HARDWARE??process.env.LUMEN_HARDWARE)==='1'?'hardware':appSettings.mode);
 if(!['hardware','virtual'].includes(mode))mode='hardware';
 const safeName=name=>{if(typeof name!=='string'||!name.trim()||name.length>100||/[<>:"/\\|?*\x00-\x1f]/.test(name)||/[. ]$/.test(name)||/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name))throw new Error('Недопустимое имя');return name;};
@@ -20,7 +25,18 @@ if(!app.requestSingleInstanceLock())app.quit();
 else app.whenReady().then(async()=>{
   // Initialize Chromium's first window before launching the persistent owner.
   // On Windows, starting that child first can retain Electron after app.exit.
-  window=new BrowserWindow({show:false,width:1480,height:1000,minWidth:1060,minHeight:700,frame:false,backgroundColor:'#101113',title:'Rayloom',autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
+  const {width:workWidth,height:workHeight}=screen.getPrimaryDisplay().workAreaSize;
+  const minWidth=Math.min(1060,workWidth),minHeight=Math.min(700,workHeight);
+  window=new BrowserWindow({
+    show:false,width:Math.min(1480,workWidth),height:Math.min(1000,workHeight),
+    minWidth,minHeight,frame:false,
+    backgroundColor:'#101113',title:'Rayloom',autoHideMenuBar:true,
+    webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}
+  });
+  if(process.platform==='win32')window.on('leave-full-screen',()=>window.setMinimumSize(minWidth,minHeight));
+  if(process.platform==='win32')startupTimer=setTimeout(()=>{
+    startupLauncher=openLauncher({phase:'starting',onClose:()=>{startupLauncher.close();app.quit();}});
+  },350);
   const {connectRuntime,RemoteStudio}=await import('./runtime-client.mjs');
   const {migrateLegacyEffectsProfile}=await import('../shared/legacy-brand-migration.mjs');
   runtimeClient=await connectRuntime(root,dataDir,mode);
@@ -32,30 +48,91 @@ else app.whenReady().then(async()=>{
   const {NativeEffectPreviews}=await import('./effect-previews.mjs');
   nativeEffectPreviews=new NativeEffectPreviews(root);
   const {UpdateService}=await import('./update-service.mjs');
-  updateService=new UpdateService({version:JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version,dataDir});
+  const installable=process.platform==='win32'&&process.arch==='x64'&&path.basename(path.dirname(root))==='current'&&
+    fs.existsSync(path.join(root,'..','..','rayloom-install.json'));
+  updateService=new UpdateService({version:JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version,dataDir,installable});
   const connectPreview=()=>{studio.onFrame=frame=>{if(window&&!window.isDestroyed())window.webContents.send('rayloom:preview',frame);};};connectPreview();
   const {changeRuntimeAccess}=await import('./runtime-access.mjs');
+  const releaseManifest=portableRelease ? path.join(root,'..','release.json') : path.join(root,'release-history','current','release.json');
+  const getRuntime=async(client=runtimeClient)=>{
+    const current=await client.call('runtime.state');
+    if(!current.settings.elevatedStartup)return current;
+    let startupApprovalCurrent=false;
+    try{
+      const bytes=await fs.promises.readFile(releaseManifest);
+      startupApprovalCurrent=createHash('sha256').update(bytes).digest('hex')===current.settings.approvedRuntimeRelease;
+    }catch{}
+    return {...current,startupApprovalCurrent};
+  };
   const elevationCommand=async(operation,{noStart=false,restart=false}={})=>{
     const powershell=path.join(process.env.WINDIR,'System32/WindowsPowerShell/v1.0/powershell.exe');
     const run=require('node:util').promisify(require('node:child_process').execFile);
     try{const result=await run(powershell,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(root,'scripts/start-elevated-agent.ps1'),'-DataDir',dataDir,'-Operation',operation,'-Mode','hardware',...(noStart?['-NoStart']:[]),...(restart?['-Restart']:[])],{windowsHide:true,timeout:135000,maxBuffer:500000});return JSON.parse(result.stdout.trim());}
     catch(e){try{return JSON.parse(e.stdout.trim());}catch{return {ok:false,error:e.message};}}
   };
-  const runtimeStatus=async()=>{
-    if(runtimeChanging)return {...runtimeInfo,changing:true};
-    const current=await runtimeClient.call('runtime.state');
-    const hardware=current.ready?await studio.invoke('hardware.status'):{starting:true};
-    if(runtimeChanging)return {...runtimeInfo,changing:true};
-    runtimeInfo={...current,hardware,changing:false};return runtimeInfo;
+  let reattaching=null,accessRevision=0;
+  const reconnect=async({launch=false,wait=false,previousPid}={})=>{
+    const {setTimeout:delay}=await import('node:timers/promises');
+    const deadline=Date.now()+(wait?20000:0);
+    const revision=accessRevision;
+    do{
+      let candidate;
+      try{
+        candidate=await connectRuntime(root,dataDir,mode,{launch,previousPid});
+        const nextStudio=new RemoteStudio(candidate,dataDir,mode);
+        await nextStudio.sync();
+        if(!candidate.connected)throw Error('Новый фоновый движок отключился.');
+        if(revision!==accessRevision){candidate.close();return;}
+        runtimeClient.close();
+        runtimeClient=candidate;studio=nextStudio;connectPreview();coreReady=false;
+        return;
+      }catch(error){
+        candidate?.close();
+        if(!wait||Date.now()>=deadline)throw error;
+        await delay(100);
+      }
+    }while(true);
   };
-  const elevateRuntime=async(operation)=>{
+  const reattach=()=>{
+    if(!reattaching)reattaching=reconnect().finally(()=>{reattaching=null;});
+    return reattaching;
+  };
+  // Reads that were already in flight must not report a stopped owner as an error
+  // while Windows is handing off to another process. Reattach reads only.
+  const readOwner=async(read,pending)=>{
+    const revision=accessRevision;
+    if(runtimeChanging)return pending();
+    const client=runtimeClient,ownerStudio=studio;
+    try{
+      const value=await read(client,ownerStudio);
+      return runtimeChanging||revision!==accessRevision?pending():value;
+    }catch(error){
+      if(runtimeChanging||revision!==accessRevision)return pending();
+      if(client.connected)throw error;
+      if(client===runtimeClient)await reattach();
+      if(runtimeChanging||revision!==accessRevision)return pending();
+      const value=await read(runtimeClient,studio);
+      return runtimeChanging||revision!==accessRevision?pending():value;
+    }
+  };
+  const pendingRuntime=()=>({mode,settings:{autoStart:false},ready:false,...runtimeInfo,changing:true});
+  const runtimeStatus=async()=>{
+    const status=await readOwner(async(client,ownerStudio)=>{
+      const current=await getRuntime(client);
+      const hardware=current.ready?await ownerStudio.invoke('hardware.status'):{starting:true};
+      return {...current,hardware,changing:false};
+    },pendingRuntime);
+    if(!status.changing)runtimeInfo=status;
+    return status;
+  };
+  const elevateRuntime=async(operation,{forceRestart=false}={})=>{
     if(process.platform!=='win32')throw Error('Настройка доступа к памяти пока доступна только в Windows.');
     if(runtimeChanging)throw Error('Дождитесь завершения текущего изменения.');
-    runtimeChanging=true;
+    runtimeChanging=true;accessRevision++;
     try{
       const {setTimeout:delay}=await import('node:timers/promises');
-      runtimeInfo=await changeRuntimeAccess({operation,
-        getRuntime:()=>runtimeClient.call('runtime.state'),getHardware:()=>studio.invoke('hardware.status'),command:elevationCommand,
+      runtimeInfo=await changeRuntimeAccess({operation,forceRestart,
+        getRuntime,getHardware:()=>studio.invoke('hardware.status'),command:elevationCommand,isConnected:()=>runtimeClient.connected,
         onPhase:phase=>{runtimeInfo={...runtimeInfo,changing:true,change:{operation,phase}};},
         reload:()=>runtimeClient.call('runtime.settings.reload'),
         shutdown:async()=>{
@@ -63,48 +140,130 @@ else app.whenReady().then(async()=>{
           const deadline=Date.now()+10000;while(fs.existsSync(path.join(dataDir,'runtime.json'))&&Date.now()<deadline)await delay(100);
           if(fs.existsSync(path.join(dataDir,'runtime.json')))throw Error('Движок ещё завершает работу. Настройки автозапуска сохранены; повторите подключение позже.');
         },
-        reconnect:async({launch,wait=false})=>{
-          let next;const deadline=Date.now()+(wait?20000:0);
-          do{try{next=await connectRuntime(root,dataDir,mode,{launch});}catch(error){if(!wait||Date.now()>=deadline)throw error;await delay(100);}}while(!next);
-          runtimeClient.close();runtimeClient=next;studio=new RemoteStudio(runtimeClient,dataDir,mode);await studio.sync();connectPreview();coreReady=false;
-        }
+        reconnect,
       });
       coreReady=runtimeInfo.ready;return {...runtimeInfo,changing:false};
     }finally{runtimeChanging=false;}
   };
+  const changeStartup=async(args)=>{
+    if(runtimeChanging)throw Error('Дождитесь завершения текущего изменения.');
+    runtimeChanging=true;accessRevision++;
+    try{
+      const current=await runtimeClient.call('runtime.state');
+      if(current.settings.elevatedStartup&&args.settings?.autoStart===false){runtimeChanging=false;return await elevateRuntime('Remove');}
+      if(current.settings.elevatedStartup&&args.settings?.autoStart===true)return {...current,hardware:await studio.invoke('hardware.status')};
+      return await runtimeClient.call('runtime.settings',args);
+    }finally{runtimeChanging=false;}
+  };
+  let finishingFirstRun=false;
   const guard=event=>{if(event.sender!==window?.webContents||event.senderFrame!==window.webContents.mainFrame)throw new Error('Invalid sender');};
+  let installingProvider=false;
+  ipcMain.handle('rayloom:sensor-provider',async(e,action)=>{
+    guard(e);
+    if(process.platform!=='win32')throw Error('Библиотека нужна только для Windows.');
+    const {providerFile,providerDownload,providerStatus,bundledProviderStatus,installProvider,downloadAndInstallProvider}=await import('../shared/sensor-provider.mjs');
+    const target=path.join(root,'core','release',providerFile);
+    const bundled=bundledProviderStatus(root);
+    if(action==='status')return bundled??providerStatus(target);
+    if(bundled&&action!=='activate')throw Error('Библиотека входит в комплект Rayloom.');
+    if(action==='download'){await shell.openExternal(providerDownload);return null;}
+    if(action!=='install'&&action!=='download-install'&&action!=='activate')throw Error('Неизвестная команда датчиков');
+    if(installingProvider||runtimeChanging||modeChanging)throw Error('Дождитесь завершения текущей операции.');
+    installingProvider=true;
+    try{
+      if(action==='install'){
+        const result=await dialog.showOpenDialog(window,{title:'Выберите скачанную lhwm-wrapper.dll',properties:['openFile'],filters:[{name:'Библиотека Windows',extensions:['dll']}]});
+        if(result.canceled||!result.filePaths.length)return null;
+        installProvider(result.filePaths[0],target);
+      }
+      if(action==='download-install')await downloadAndInstallProvider(target);
+      if((bundled??providerStatus(target))!=='installed')throw Error(bundled
+        ?'Проверьте целостность файлов Rayloom.':'Выберите проверенную DLL из сборки OpenRGB.');
+      const current=await runtimeClient.call('hello');
+      if(current.mode==='hardware'){
+        if(runtimeChanging||modeChanging)throw Error('Дождитесь завершения текущей операции и подключите датчики ещё раз.');
+        if(current.protectedRuntime&&(await runtimeClient.call('sensor-provider.status'))!=='installed'){
+          await elevateRuntime('StartOnce',{forceRestart:true});
+          if((await runtimeClient.call('sensor-provider.status'))!=='installed'){
+            throw Error('Библиотека установлена, но защищённый движок её не подключил. Повторите подключение датчиков.');
+          }
+          return 'installed';
+        }
+        modeChanging=true;
+        try{
+          await canvasRuntime.stop();
+          await studio.invoke('sensor-provider.reload');
+          coreReady=false;
+        }finally{modeChanging=false;}
+      }
+      return 'installed';
+    }finally{installingProvider=false;}
+  });
+  let applyingUpdate=false;
+  async function prepareUpdate(target){
+    if(runtimeChanging||modeChanging)throw Error('Дождитесь завершения текущей операции с оборудованием.');
+    const file=updateService.installedPath();
+    pendingUpdate={file,target:{...target,requestedVersion:updateService.downloaded.version}};
+    quitEngine=true;
+    app.quit();
+    return {status:'launching'};
+  }
   ipcMain.handle('rayloom:update',async(e,action)=>{
     guard(e);
     if(action==='check')return updateService.check();
+    if(action==='open-release'){
+      if(updateService.available?.kind!=='release-page')throw Error('Check for updates first');
+      await shell.openExternal(updateService.available.releasePage);
+      return {status:'opened'};
+    }
     if(action==='download')return updateService.download();
-    if(action==='install'){
-      if(runtimeChanging)throw Error('Дождитесь завершения изменения доступа к устройствам.');
-      if(!fs.existsSync(path.join(root,'..','..','rayloom-install.json')))throw Error('Эта копия переносимая. Установите новую версию через Setup.');
-      pendingUpdateExe=updateService.installedPath();quitEngine=true;app.quit();return {status:'launching'};
+    if(action==='install'||action==='apply'){
+      if(applyingUpdate||pendingUpdate)throw Error('Обновление уже выполняется.');
+      applyingUpdate=true;
+      let launcher;
+      try{
+        const {resolveUpdateTarget}=await import('../shared/install-release.mjs');
+        const target=resolveUpdateTarget(root,dataDir);
+        if(action==='install')return await prepareUpdate(target);
+        if(!updateService.available)throw Error('Сначала проверьте наличие обновления.');
+        launcher=openLauncher({phase:'downloading',version:updateService.available.version,parent:window,onClose:()=>launcher.close()});
+        await updateService.download(state=>launcher.update(state));
+        launcher.update({phase:'updating',progress:null});
+        return await prepareUpdate(target);
+      }catch(error){
+        launcher?.error(error.message);
+        throw error;
+      }finally{applyingUpdate=false;}
     }
     throw Error('Unknown update action');
   });
   const rpc=(method,params={})=>core.call('plugin.rpc',{plugin:effectsId,request:{...params,method}});
-  ipcMain.handle('rayloom:snapshot',async e=>{guard(e);if(runtimeChanging)return {starting:true,mode,devices:[],plugins:[]};const snapshot=await runtimeClient.call('snapshot');coreReady=!snapshot.starting&&!snapshot.error;startupError=snapshot.error;mode=snapshot.mode;return snapshot;});
+  ipcMain.handle('rayloom:snapshot',async e=>{
+    guard(e);
+    const snapshot=await readOwner(client=>client.call('snapshot'),()=>({starting:true,mode,devices:[],plugins:[]}));
+    coreReady=!snapshot.starting&&!snapshot.error;startupError=snapshot.error;mode=snapshot.mode;return snapshot;
+  });
   const methods=new Set(['catalog','scene.get','scene.apply','start','stop','screen.capture','screens','shaders','shader.read','shader.save','diagnostics','blendModes','globals.get','globals.set']);
   const pluginIds={'scheduler':'org.openrgb.openrgbschedulerplugin','http-hook':'org.openrgb.openrgbhttphookplugin','hardware-sync':'org.openrgb.openrgbhardwaresyncplugin','visual-map':'org.openrgb.openrgbvisualmapplugin','e131':'org.openrgb.openrgbe131receiverplugin','skin':'org.openrgb.openrgbskinplugin'};
   const pluginMethods=new Set(['config.get','config.set','start','stop','run','automap','add','load','delete','map.set','register','background','gradient.read','gradient.save']);
   ipcMain.handle('rayloom:plugin',async(e,id,method,params={})=>{guard(e);if(!pluginIds[id]||!pluginMethods.has(method)||JSON.stringify(params).length>900000)throw new Error('Invalid plugin request');if(id!=='skin'&&!['config.get','gradient.read'].includes(method))await studio.stop();return core.call('plugin.rpc',{plugin:pluginIds[id],request:{...params,method}});});
   ipcMain.handle('rayloom:studio',async(e,method,args={})=>{
     guard(e);if(JSON.stringify(args).length>900000)throw new Error('Request too large');
-    if(method==='state')return runtimeChanging?studio.state():studio.sync();
+    if(method==='state')return readOwner((_client,ownerStudio)=>ownerStudio.sync(),()=>studio.state());
     if(method==='runtime.elevate')return elevateRuntime(args.autoStart?'Register':'StartOnce');
     if(method==='runtime.status')return runtimeStatus();
-    if(method==='runtime.state'){if(runtimeChanging)return {...runtimeInfo,changing:true};runtimeInfo=await runtimeClient.call(method,args);return runtimeInfo;}
-    if(method==='runtime.settings'){
-      if(runtimeChanging)throw Error('Дождитесь завершения текущего изменения.');
-      runtimeChanging=true;
+    if(method==='runtime.state')return readOwner(client=>client.call(method,args),pendingRuntime);
+    if(method==='runtime.settings')return changeStartup(args);
+    if(method==='first-run.status')return {pending:mode==='hardware'&&!!firstRun?.pending()};
+    if(method==='first-run.complete'){
+      if(!firstRun||mode!=='hardware'||!firstRun.pending())return {pending:false};
+      if(finishingFirstRun||runtimeChanging||modeChanging)throw Error('Дождитесь завершения текущего изменения.');
+      finishingFirstRun=true;
       try{
-        const current=await runtimeClient.call('runtime.state');
-        if(current.settings.elevatedStartup&&args.settings?.autoStart===false){runtimeChanging=false;return await elevateRuntime('Remove');}
-        if(current.settings.elevatedStartup&&args.settings?.autoStart===true)return {...current,hardware:await studio.invoke('hardware.status')};
-        return await runtimeClient.call(method,args);
-      }finally{runtimeChanging=false;}
+        await applyFirstRunChoices(args,{elevate:elevateRuntime,startup:autoStart=>changeStartup({settings:{autoStart}})});
+        firstRun.complete();
+        return {pending:false};
+      }finally{finishingFirstRun=false;}
     }
     if(method==='hardware.status'&&runtimeChanging)return {starting:true};
     if(method.startsWith('calibration.')||method==='hardware.status'||method==='device.enabled')return studio.invoke(method,args);
@@ -116,7 +275,13 @@ else app.whenReady().then(async()=>{
     if(method==='mode'){if(modeChanging)throw Error('Дождитесь смены режима');modeChanging=true;try{await canvasRuntime.stop();const result=await studio.invoke('mode',args);mode=result.mode;studio.setMode(dataDir,mode);coreReady=false;return result;}finally{modeChanging=false;}}
     if(method==='catalog')return JSON.parse(fs.readFileSync(path.join(root,'data/device-catalog.json'),'utf8'));
     if(method==='plugins.reload')return studio.loadPlugins();
-    if(method==='plugins.install'){const result=await dialog.showOpenDialog(window,{properties:['openDirectory'],title:'Папка расширения Rayloom'});if(result.canceled)return null;const {validateManifest}=await import('../sdk/runtime.mjs');const source=path.join(result.filePaths[0],'manifest.json');if(fs.statSync(source).size>256000)throw Error('Manifest too large');const manifest=validateManifest(JSON.parse(fs.readFileSync(source,'utf8')));const dest=path.join(studio.dir,'extensions',manifest.id);fs.mkdirSync(dest,{recursive:true});fs.writeFileSync(path.join(dest,'manifest.json'),JSON.stringify(manifest,null,2));return studio.loadPlugins();}
+    if(method==='plugins.install'){
+      const result=await dialog.showOpenDialog(window,{properties:['openDirectory'],title:'Папка расширения Rayloom'});
+      if(result.canceled)return null;
+      const {installSdkPack}=await import('./sdk-packs.mjs');
+      installSdkPack(root,studio.dir,result.filePaths[0]);
+      return studio.loadPlugins();
+    }
     if(method==='template.save'){const {saveDeviceTemplate}=await import('../shared/device-layouts.mjs');return saveDeviceTemplate(studio,args);}
     if(method==='scene.save'){const {createSceneRecord,upsertSceneRecord}=await import('../shared/scene-library.mjs');const item=createSceneRecord({name:args.name,layout:args.layout??studio.getLayout(),config:args.config});const list=studio.read('scenes',[]);studio.write('scenes',upsertSceneRecord(list,item,{replace:args.replace??true}));return studio.sync();}
     if(method==='scene.load'){const item=studio.read('scenes',[]).find(s=>s.name===args.name);if(!item)throw Error('Scene not found');await studio.saveLayout(item.layout);return {...studio.state(),config:item.config};}
@@ -170,7 +335,25 @@ else app.whenReady().then(async()=>{
     throw new Error('Unknown scene operation');
   });
   ipcMain.handle('rayloom:file',async(e,kind)=>{guard(e);if(!['gif','texture'].includes(kind))throw new Error('Invalid file kind');const r=await dialog.showOpenDialog(window,{filters:[{name:kind==='gif'?'GIF':'Texture',extensions:kind==='gif'?['gif']:['png','jpg','jpeg','bmp','webp']}],properties:['openFile']});return r.canceled?null:r.filePaths[0];});
-  ipcMain.handle('rayloom:window',(e,action)=>{guard(e);if(runtimeChanging&&['quit','close'].includes(action))throw Error('Дождитесь завершения запроса Windows.');switch(action){case 'minimize':window.minimize();break;case 'maximize':window.isMaximized()?window.unmaximize():window.maximize();break;case 'fullscreen-enter':window.setFullScreen(true);break;case 'fullscreen-exit':window.setFullScreen(false);break;case 'hide':window.hide();break;case 'quit':quitEngine=true;app.quit();break;case 'close':app.quit();break;case 'state':break;default:throw new Error('Invalid window action');}return {maximized:window.isMaximized(),fullscreen:window.isFullScreen(),visible:window.isVisible(),minimized:window.isMinimized()};});
+  ipcMain.handle('rayloom:window',(e,action)=>{
+    guard(e);
+    if(runtimeChanging&&['quit','close'].includes(action))throw Error('Дождитесь завершения запроса Windows.');
+    switch(action){
+      case 'minimize':window.minimize();break;
+      case 'maximize':window.isMaximized()?window.unmaximize():window.maximize();break;
+      case 'fullscreen-enter':
+        // Windows can include normal window frame margins in its minimum fullscreen size.
+        if(process.platform==='win32')window.setMinimumSize(0,0);
+        window.setFullScreen(true);break;
+      case 'fullscreen-exit':window.setFullScreen(false);break;
+      case 'hide':window.hide();break;
+      case 'quit':quitEngine=true;app.quit();break;
+      case 'close':app.quit();break;
+      case 'state':break;
+      default:throw new Error('Invalid window action');
+    }
+    return {maximized:window.isMaximized(),fullscreen:window.isFullScreen(),visible:window.isVisible(),minimized:window.isMinimized()};
+  });
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',e=>e.preventDefault());
   const brandIcon=nativeImage.createFromPath(path.join(root,'public/brand/rayloom-256.png'));window.setIcon(brandIcon);
@@ -179,12 +362,19 @@ else app.whenReady().then(async()=>{
   tray.setToolTip('Rayloom — управление светом');
   tray.on('click',show);tray.on('double-click',show);
   tray.setContextMenu(Menu.buildFromTemplate([{label:'Открыть Rayloom',click:show},{label:'Остановить эффекты',click:()=>canvasRuntime.stop().then(()=>studio.stop()).catch(()=>{})},{type:'separator'},{label:'Закрыть окно · подсветка продолжит работать',click:()=>app.quit()},{label:'Полностью завершить Rayloom',click:()=>{quitEngine=true;app.quit();}}]));
-  await window.loadFile(path.join(root,'dist',(process.env.RAYLOOM_UI??process.env.LUMEN_UI)==='legacy'?'legacy.html':'index.html'));show();
+  await window.loadFile(path.join(root,'dist',(process.env.RAYLOOM_UI??process.env.LUMEN_UI)==='legacy'?'legacy.html':'index.html'));
+  clearTimeout(startupTimer);startupLauncher?.close();show();
   void updateService.check().then(result=>{if(result.status==='available'&&!window.isDestroyed())window.webContents.send('rayloom:update-available',result);}).catch(error=>console.warn('Update check:',error.message));
   const updateTimer=setInterval(()=>{void updateService.check().then(result=>{if(result.status==='available'&&!window?.isDestroyed())window.webContents.send('rayloom:update-available',result);}).catch(error=>console.warn('Update check:',error.message));},6*60*60*1000);updateTimer.unref?.();
   const screenshot=process.env.RAYLOOM_SCREENSHOT??process.env.LUMEN_SCREENSHOT;
   if(screenshot)setTimeout(async()=>{try{fs.writeFileSync(screenshot,(await window.webContents.capturePage()).toPNG());}finally{app.quit();}},5000);
-}).catch(e=>{console.error(e);app.quit();});
+}).catch(e=>{
+  clearTimeout(startupTimer);
+  console.error(e);
+  if(process.platform!=='win32'){app.quit();return;}
+  startupLauncher??=openLauncher({phase:'starting',onClose:()=>{startupLauncher.close();app.quit();}});
+  startupLauncher.error(e.message);
+});
 app.on('second-instance',show);
 app.on('window-all-closed',()=>app.quit());
 app.on('before-quit',e=>{
@@ -199,9 +389,21 @@ app.on('before-quit',e=>{
       for(const cleanup of [()=>nativeEffectPreviews?.dispose(),()=>canvasRuntime?.stop(),()=>studio.invoke('calibration.cancel',{resume:true}),()=>quitEngine?runtimeClient.call('shutdown'):null]){
         try{await cleanup();}catch(error){console.error(error);}
       }
-    }).finally(()=>{
+    }).finally(async()=>{
       runtimeClient.close();tray?.destroy();
-      if(pendingUpdateExe){try{const child=require('node:child_process').spawn(pendingUpdateExe,[],{detached:true,stdio:'ignore',windowsHide:true});child.unref();}catch(error){console.error('Could not launch update:',error);}}
+      if(pendingUpdate){
+        const {file,target}=pendingUpdate;
+        try{
+          const {setTimeout:delay}=await import('node:timers/promises');
+          const descriptor=path.join(dataDir,'runtime.json'),deadline=Date.now()+15000;
+          while(fs.existsSync(descriptor)&&Date.now()<deadline)await delay(100);
+          if(fs.existsSync(descriptor))throw Error('Фоновый движок ещё работает. Закройте его полностью и повторите обновление.');
+          const child=require('node:child_process').spawn(file,[],{detached:true,stdio:'ignore',windowsHide:true,
+            env:{...process.env,RAYLOOM_UPDATE_TARGET:JSON.stringify(target),ELECTRON_RUN_AS_NODE:undefined}});
+          await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+          child.unref();
+        }catch(error){dialog.showErrorBox('Не удалось запустить обновление Rayloom',error.message);}
+      }
       app.exit(0);
     });
   }

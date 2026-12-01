@@ -24,6 +24,7 @@ export function receiveLines(socket,receive,{maxBytes=()=>LIMIT}={}){
 export const authenticated=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 export class RuntimeConnection extends EventEmitter{
  constructor(){super();this.pending=new Map();this.sequence=0;}
+ get connected(){return Boolean(this.socket&&!this.socket.destroyed);}
  async connect(descriptor){
   if(typeof descriptor?.token!=='string'||! /^[a-f0-9]{64}$/i.test(descriptor.token))throw Error('Недопустимый ключ движка');
   const endpoint=runtimeEndpoint(descriptor);this.descriptor=descriptor;
@@ -33,7 +34,7 @@ export class RuntimeConnection extends EventEmitter{
   try{await this.call('hello',{},2500);return this;}catch(error){this.close();throw error;}
  }
  call(method,args={},timeout=65000){
-  if(!this.socket||this.socket.destroyed)return Promise.reject(Error('Фоновый движок недоступен'));
+  if(!this.connected)return Promise.reject(Error('Фоновый движок недоступен'));
   const id=++this.sequence;return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(id);reject(Error('Истекло время команды '+method));},timeout);this.pending.set(id,{resolve,reject,timer});this.socket.write(JSON.stringify({id,method,args,token:this.descriptor.token})+'\n');});
  }
  close(){this.socket?.destroy();}

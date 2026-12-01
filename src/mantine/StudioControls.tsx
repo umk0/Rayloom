@@ -59,7 +59,7 @@ export function RayloomColorInput({label, value, onChange}: {label: string; valu
   return <ColorInput label={label} aria-label={label} format="hex" value={draft} withEyeDropper={false}
     onChange={next => { setDraft(next); if (/^#[0-9a-f]{6}$/i.test(next)) onChange(rgb(next)); }}
     onBlur={() => { if (!/^#[0-9a-f]{6}$/i.test(draft)) setDraft(hex(value)); }}
-    popoverProps={{zIndex: 1200, trapFocus: true, returnFocus: true}}
+    popoverProps={{zIndex: 1200, returnFocus: true}}
     swatches={['#ff595e', '#ffad5a', '#e8ed75', '#b4f17b', '#65d5d2', '#7ba7ff', '#c198ee', '#ffffff']}/>
 }
 

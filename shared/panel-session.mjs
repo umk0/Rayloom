@@ -12,6 +12,9 @@ export function cleanPanelError(value){
   const message=value&&typeof value==='object'&&'message'in value?value.message:value;
   return String(message).replace(/^(?:Error:\s*)?Error invoking remote method '[^']+':\s*/,'').replace(/^Error:\s*/,'');
 }
+export function isSensorProviderUnavailable(value){
+  return cleanPanelError(value).includes('LibreHardwareMonitor provider is unavailable');
+}
 export function canRunPluginCommand(busy,dirty,method){return !busy&&(!dirty||method==='config.set'||method==='stop');}
 export async function readUnchangedCanvasDocument(load,getRevision){
   const revision=getRevision(),next=await load();

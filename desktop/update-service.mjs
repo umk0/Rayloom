@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import fs from 'node:fs';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {pipeline} from 'node:stream/promises';
 
 const repo='umk0/Rayloom';
+const normalizedRepo=repo.toLowerCase();
 const latestUrl=`https://api.github.com/repos/${repo}/releases/latest`;
-const releasesUrl=`https://api.github.com/repos/${repo}/releases?per_page=20`;
 const versionPattern=/^\d+\.\d+\.\d+$/;
 export function compareVersions(left,right){
  if(!versionPattern.test(left)||!versionPattern.test(right))throw Error('Invalid release version');
@@ -19,51 +20,77 @@ async function checkedFetch(url,fetcher,timeout=30000){
  if(!response.ok)throw Error(`GitHub returned ${response.status}`);
  return response;
 }
+function releaseAssetUrl(asset,tag){
+ const url=typeof asset.browser_download_url==='string'?URL.parse(asset.browser_download_url):null;
+ if(url?.origin!=='https://github.com'||url.username||url.password||url.search||url.hash)throw Error('Unexpected release asset URL');
+ const [,owner,repository,...route]=url.pathname.split('/');
+ if(`${owner}/${repository}`.toLowerCase()!==normalizedRepo||route.join('/')!==`releases/download/${tag}/${asset.name}`){
+  throw Error('Unexpected release asset URL');
+ }
+ return url.href;
+}
 export class UpdateService{
- constructor({version,dataDir,fetcher=fetch}={}){if(!versionPattern.test(version))throw Error('Invalid current version');this.version=version;this.dataDir=dataDir;this.fetcher=fetcher;this.available=null;this.downloaded=null;}
+ constructor({version,dataDir,fetcher=fetch,installable=true}={}){if(!versionPattern.test(version))throw Error('Invalid current version');this.version=version;this.dataDir=dataDir;this.fetcher=fetcher;this.installable=installable;this.available=null;this.downloaded=null;}
  async check(){
   const response=await checkedFetch(latestUrl,this.fetcher);
-  let release;
-  if(response)release=await response.json();
-  else{
-   const listing=await checkedFetch(releasesUrl,this.fetcher);
-   const releases=listing?await listing.json():[];
-   if(!Array.isArray(releases))throw Error('Unexpected GitHub releases response');
-   release=releases.filter(item=>!item.draft&&versionPattern.test(String(item.tag_name||'').replace(/^v/,''))).sort((a,b)=>compareVersions(String(b.tag_name).replace(/^v/,''),String(a.tag_name).replace(/^v/,'')))[0];
-   if(!release){this.available=null;return {status:'no-release',current:this.version};}
-  }
-  const version=String(release.tag_name||'').replace(/^v/,'');
+  this.available=null;
+  const release=response?await response.json():null;
+  if(!release||release.draft||release.prerelease)return {status:'no-release',current:this.version};
+  const tag=String(release.tag_name||''),version=tag.replace(/^v/,'');
   if(!versionPattern.test(version))throw Error('Unexpected release tag');
   if(compareVersions(version,this.version)<=0){this.available=null;return {status:'current',current:this.version,latest:version};}
+  const releasePage=`https://github.com/${repo}/releases/tag/${tag}`;
+  if(!this.installable){
+   this.available={version,kind:'release-page',releasePage};
+   return {status:'available',current:this.version,latest:version,kind:'release-page'};
+  }
   const name=`Rayloom-Setup-${version}.exe`,checksumName=name+'.sha256';
   const assets=[release.assets?.find(asset=>asset.name===name),release.assets?.find(asset=>asset.name===checksumName)];
   if(assets.some(asset=>!asset))throw Error('The latest release has no verified Windows installer');
-  const prefix=`https://github.com/${repo}/releases/download/`;
-  if(assets.some(asset=>typeof asset.browser_download_url!=='string'||!asset.browser_download_url.startsWith(prefix)))throw Error('Unexpected release asset URL');
-  this.available={version,name,url:assets[0].browser_download_url,checksumUrl:assets[1].browser_download_url,size:assets[0].size};
+  const [url,checksumUrl]=assets.map(asset=>releaseAssetUrl(asset,tag));
+  this.available={version,name,url,checksumUrl,size:assets[0].size,kind:'installer'};
   return {status:'available',current:this.version,latest:version,size:assets[0].size};
  }
- async download(){
-  if(!this.available)throw Error('Check for updates first');
+ download(onProgress){
+  if(this.pending)return this.pending;
+  this.pending=this.downloadAvailable(onProgress).finally(()=>{this.pending=null;});
+  return this.pending;
+ }
+ async downloadAvailable(onProgress=()=>{}){
+  if(this.available?.kind!=='installer')throw Error('There is no installer update for this copy');
   const update=this.available,dir=path.join(this.dataDir,'updates');fs.mkdirSync(dir,{recursive:true});
-  const destination=path.join(dir,update.name),temporary=destination+'.partial';
+  const destination=path.join(dir,update.name),temporary=destination+'.'+randomUUID()+'.partial';
+  const maximum=750*1024*1024;
+  if(update.size>maximum)throw Error('Installer asset is too large');
   const checksumResponse=await checkedFetch(update.checksumUrl,this.fetcher);
   if(!checksumResponse)throw Error('Release checksum is missing');
   const checksum=(await checksumResponse.text()).trim().match(/^([a-f\d]{64})(?:\s+\*?[^\s]+)?$/i)?.[1]?.toLowerCase();
   if(!checksum)throw Error('Invalid release checksum');
   const response=await checkedFetch(update.url,this.fetcher,10*60*1000);if(!response||!response.body)throw Error('Installer asset is missing');
-  const maximum=750*1024*1024;
-  if(update.size>maximum)throw Error('Installer asset is too large');
-  if(fs.existsSync(temporary)){if(!fs.lstatSync(temporary).isFile())throw Error('Update staging path is unsafe');fs.unlinkSync(temporary);}
-  const output=fs.createWriteStream(temporary,{flags:'wx'}),hash=createHash('sha256');let count=0;
+  const total=Number.isSafeInteger(update.size)&&update.size>0?update.size:null;
+  const hash=createHash('sha256');let count=0,lastProgress=0;
+  onProgress({phase:'downloading',progress:total?0:null});
+  const output=await fs.promises.open(temporary,'wx');
   try{
-   for await(const chunk of response.body){count+=chunk.length;if(count>maximum)throw Error('Installer download exceeds the size limit');hash.update(chunk);if(!output.write(chunk))await new Promise(resolve=>output.once('drain',resolve));}
-   await new Promise((resolve,reject)=>output.end(error=>error?reject(error):resolve()));
+   await pipeline(response.body,async function* (source){
+    for await(const chunk of source){
+     count+=chunk.length;
+     if(count>maximum)throw Error('Installer download exceeds the size limit');
+     const now=performance.now();
+     if(total&&now-lastProgress>=100){
+      lastProgress=now;
+      onProgress({phase:'downloading',progress:count/total});
+     }
+     hash.update(chunk);yield chunk;
+    }
+   },output.createWriteStream());
+   await output.close();
+   onProgress({phase:'verifying',progress:null});
    if(update.size&&count!==update.size)throw Error('Installer size mismatch');
    if(hash.digest('hex')!==checksum)throw Error('Installer checksum mismatch');
    fs.renameSync(temporary,destination);this.downloaded={...update,path:destination,checksum};
    return {status:'downloaded',version:update.version,size:count};
-  }catch(error){output.destroy();if(fs.existsSync(temporary))fs.unlinkSync(temporary);throw error;}
+  }finally{await output.close();await fs.promises.rm(temporary,{force:true});}
  }
  installedPath(){
   if(!this.downloaded)throw Error('Download the update first');

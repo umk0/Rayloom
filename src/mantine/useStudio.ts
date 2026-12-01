@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {type Snapshot,type Description,type Device} from '../types';
 import {type Component,type Layout,emptyLayout} from '../studio-types';
 import {discoverLayout,deviceKey} from '../../shared/spatial.mjs';
+import {dedupeDevices} from '../../shared/device-dedup.mjs';
 import {isComponentAvailable} from '../../shared/device-visibility.mjs';
 import {normalizeSceneConfig,SCENE_DEFAULTS} from '../../shared/scene-config.mjs';
 import {StudioHydration} from '../../shared/studio-hydration.mjs';
@@ -68,7 +69,7 @@ export function useStudio(){
    setSnapshot(snap);setState(s);if(next.layout){layoutRef.current=next.layout;setLayout(next.layout);}if(next.config)setConfig(next.config);
    if(s.running)setNativeRunning(false);
    if(!snap.starting&&!snap.error&&snap.status?.pluginsReady&&(snap.status.detectionPercent??100)>=100&&!busyRef.current){
-    const found=discoverLayout(snap.devices,layoutRef.current);if(found.added)edit(found.layout);
+    const found=discoverLayout(dedupeDevices(snap.devices),layoutRef.current);if(found.added)edit(found.layout);
     if(!catalogLoaded.current){catalogLoaded.current=true;try{const list=await window.rayloom.effects('catalog');if(alive.current&&hydration.current.epoch===epoch)setCatalog(list);}catch{if(hydration.current.epoch===epoch)catalogLoaded.current=false;}}
     if(!s.running&&Date.now()-lastNativePoll.current>1500){lastNativePoll.current=Date.now();try{const native=await window.rayloom.effects('scene.get');if(alive.current&&hydration.current.epoch===epoch)setNativeRunning(native.Effects?.some((e:any)=>e.AutoStart)??false);}catch{/* A native plugin failure must not break basic navigation. */}}
    }
@@ -148,7 +149,7 @@ export function useStudio(){
   }
   adoptLayout(result.layout);setNotice(enabled?'Устройство включено':'Устройство скрыто из пространства');
  });
- const devices=snapshot.devices.filter(d=>d.serial!=='VISUAL_MAP_VISUAL_CONTROLLER_SERIAL'),liveDevices=new Map(devices.map(d=>[deviceKey(d),d]));
+ const devices=dedupeDevices(snapshot.devices.filter(d=>d.serial!=='VISUAL_MAP_VISUAL_CONTROLLER_SERIAL')),liveDevices=new Map(devices.map(d=>[deviceKey(d),d]));
  const rememberedDevices=Array.from(new Map(layout.components.filter(c=>!liveDevices.has(c.deviceKey)).map(c=>[c.deviceKey,{...c.device,name:c.device.name??c.name,ledCount:0,colors:[],zoneCount:0,index:-1} as Device])).values());
  const ready=!!(!snapshot.starting&&!snapshot.error&&snapshot.status?.pluginsReady&&(snapshot.status?.detectionPercent??0)>=100);
  const selectedGroup=layout.groups.find(g=>g.id===config.group)??layout.groups[0];

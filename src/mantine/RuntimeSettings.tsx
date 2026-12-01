@@ -4,7 +4,7 @@ import {CheckCircle2, Cpu, MemoryStick, Power, RefreshCw} from 'lucide-react';
 import {cleanPanelError} from '../../shared/panel-session.mjs';
 import './panels.css';
 
-type RuntimeState = {ready:boolean; changing?:boolean; error?:string; mode:string; settings:{autoStart:boolean; elevatedStartup?:boolean}; hardware?:{starting?:boolean; elevated?:boolean; i2cBusCount?:number}; memory?:{rss:number}; pid?:number; htmlRenderer?:boolean};
+type RuntimeState = {ready:boolean; changing?:boolean; error?:string; mode:string; settings:{autoStart:boolean; elevatedStartup?:boolean}; startupApprovalCurrent?:boolean; hardware?:{starting?:boolean; elevated?:boolean; i2cBusCount?:number}; memory?:{rss:number}; pid?:number; htmlRenderer?:boolean};
 const cleanError = cleanPanelError;
 
 export function RuntimeSettings() {
@@ -34,11 +34,11 @@ export function RuntimeSettings() {
     if (changing.current) return;
     changing.current = true; revision.current++; setPending(label); setActionError(''); setNotice('');
     try {
-      await window.rayloom.studio(method, args); revision.current++;
-      const confirmed = await refresh(true);
+      const result = await window.rayloom.studio(method, args) as RuntimeState; revision.current++;
+      const confirmed = result?.ready && result.hardware && !result.changing && confirm(result) ? result : await refresh(true);
       if (!confirmed?.ready || confirmed.changing) throw Error('Изменение отправлено. Дождитесь проверки устройств.');
       if (!confirm(confirmed)) throw Error('Новое состояние не подтвердилось. Обновите состояние и повторите настройку.');
-      if (mounted.current) setNotice(success);
+      if (mounted.current) { setRuntime(confirmed); setLoadError(''); setNotice(success); }
     } catch (error) {
       if (mounted.current) setActionError(cleanError(error));
       revision.current++; await refresh(true).catch(() => {});
@@ -51,6 +51,7 @@ export function RuntimeSettings() {
   const accessKnown = ready && typeof runtime?.hardware?.elevated === 'boolean';
   const automatic = runtime?.settings.autoStart === true;
   const savedAccess = automatic && runtime?.settings.elevatedStartup === true;
+  const approvalExpired = savedAccess && runtime?.startupApprovalCurrent === false;
   const disabled = !windows || busy || virtual || !ready || !!loadError;
   const saveStartup = (enabled:boolean) => void apply(
     enabled && granted ? 'runtime.elevate' : 'runtime.settings',
@@ -74,7 +75,7 @@ export function RuntimeSettings() {
         <Text size="sm" c={runtime.error ? 'red' : ready ? 'ray' : 'dimmed'} role="status">{runtime.error ? 'Движку требуется внимание: ' + runtime.error : !ready ? 'Проверяем устройства и восстанавливаем сцену…' : 'Готово к фоновой работе'}</Text>
       </Stack></Paper>
       <Paper withBorder p="lg" radius="lg" className="rayloom-setting-card"><Power size={22}/><Stack gap="md">
-        <Group justify="space-between" align="flex-start"><div><Title order={3}>Автозапуск</Title><Text c="dimmed" mt={6}>{windows ? 'Последняя сцена включится при входе в Windows.' : 'Настройка автозапуска пока доступна только в Windows.'}</Text></div><Badge variant="light" color={automatic ? 'ray' : 'gray'}>{automatic ? 'Включён' : 'Выключен'}</Badge></Group>
+        <Group justify="space-between" align="flex-start"><div><Title order={3}>Автозапуск</Title><Text c="dimmed" mt={6}>{windows ? 'Последняя сцена включится при входе в Windows.' : 'Настройка автозапуска пока доступна только в Windows.'}</Text></div><Badge variant="light" color={approvalExpired ? 'yellow' : automatic ? 'ray' : 'gray'}>{approvalExpired ? 'Требуется подтверждение' : automatic ? 'Включён' : 'Выключен'}</Badge></Group>
         <Switch checked={windows && automatic} disabled={disabled} onChange={event => saveStartup(event.currentTarget.checked)} label={windows ? 'Запускать подсветку вместе с Windows' : 'Запускать подсветку при входе в систему'}/>
         {virtual && <Text c="dimmed" size="sm">Автозапуск недоступен в виртуальной студии.</Text>}
         {windows && !virtual && automatic && !savedAccess && <Text c="dimmed" size="sm">Для подсветки оперативной памяти разрешите доступ ниже.</Text>}
@@ -83,9 +84,10 @@ export function RuntimeSettings() {
         <div><Title order={3}>Подсветка оперативной памяти</Title><Text c="dimmed" mt={6}>{windows ? 'Однократное разрешение Windows для управления светом на модулях памяти.' : 'Мастер выдачи доступа пока доступен только в Windows.'}</Text></div>
         <Text size="sm" c={granted ? 'ray' : 'dimmed'} role="status">{!windows ? 'Недоступно на этой платформе.' : virtual ? 'Проверка доступна с реальными устройствами.' : !accessKnown ? 'Проверяем доступ…' : granted ? 'Доступ разрешён' : 'Доступ пока не разрешён'}</Text>
         {windows && !virtual && <>
-          {!granted && <div><Button variant="light" disabled={disabled || !accessKnown} onClick={() => allowMemory(automatic)}>Разрешить доступ</Button><Text c="dimmed" size="sm" mt="sm">{automatic ? 'Разрешение сохранится для автозапуска.' : 'Автозапуск при этом не включается.'} Свет может ненадолго прерваться, затем сцена восстановится.</Text></div>}
+          {!granted && !approvalExpired && <div><Button variant="light" disabled={disabled || !accessKnown} onClick={() => allowMemory(automatic)}>Разрешить доступ</Button><Text c="dimmed" size="sm" mt="sm">{automatic ? 'Разрешение сохранится для автозапуска.' : 'Автозапуск при этом не включается.'} Свет может ненадолго прерваться, затем сцена восстановится.</Text></div>}
           {granted && !savedAccess && <div><Text c="dimmed" size="sm">{automatic ? 'Доступ есть в текущем запуске. Сохраните его для следующих входов в Windows.' : 'Включите автозапуск выше, чтобы сохранить доступ для следующих входов в Windows.'}</Text>{automatic && <Button mt="sm" variant="light" disabled={disabled} onClick={() => allowMemory(true)}>Сохранять доступ при входе</Button>}</div>}
-          {savedAccess && <Text c="dimmed" size="sm">Разрешение сохранено. Повторное подтверждение не требуется.</Text>}
+          {savedAccess && granted && !approvalExpired && <Text c="dimmed" size="sm">Доступ к памяти включён для текущего запуска.</Text>}
+          {approvalExpired && <div><Button variant="light" disabled={disabled || !accessKnown} onClick={() => allowMemory(true)}>Подтвердить автозапуск</Button><Text c="dimmed" size="sm" mt="sm">Подтвердите доступ к памяти для этой сборки Rayloom.</Text></div>}
         </>}
       </Stack></Paper>
       <Accordion variant="separated" radius="lg"><Accordion.Item value="diagnostics"><Accordion.Control>Техническая диагностика</Accordion.Control><Accordion.Panel>

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {installRelease,rollbackRelease,uninstallRelease} from '../shared/install-release.mjs';
+import {installRelease,rollbackRelease,uninstallRelease,resolveUpdateTarget,verifyUpdateTarget} from '../shared/install-release.mjs';
 
 function fixture(){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rayloom-install-test-'));
@@ -24,12 +24,20 @@ test('install, update, rollback and uninstall preserve a separate profile',()=>{
   f.write(f.source,'app-settings.json',JSON.stringify({mode:'hardware',autoStart:true,elevatedStartup:true,startupTaskName:'old'}));
   f.write(f.source,'runtime.json','live token that must not migrate');
   f.write(f.source,'hardware/studio/scenes.json','{"scene":"mine"}');
+  f.write(f.source,'native-hardware/OpenRGB.json','{"profile":"hardware"}');
+  f.write(f.source,'native-hardware/plugins/settings/SchedulerSettings.json','{"tasks":["my schedule"]}');
+  f.write(f.source,'native-hardware/plugins/OpenRGBEffectsPlugin.dll','generated binary');
+  const hugeLog=path.join(f.source,'native-hardware','logs','OpenRGB_legacy.log');fs.mkdirSync(path.dirname(hugeLog),{recursive:true});fs.closeSync(fs.openSync(hugeLog,'w'));fs.truncateSync(hugeLog,21*1024*1024);
   // A stale descriptor with no owner is safe to ignore, but never copy it.
   f.write(f.source,'runtime.json',JSON.stringify({pid:2147483647}));
   let result=installRelease({packageDir:first,installDir:f.install,dataDir:f.data,sourceProfile:f.source});
   assert.equal(result.operation,'install');assert.equal(result.migrated,true);
   assert.equal(fs.readFileSync(path.join(f.data,'hardware/studio/layout.json'),'utf8'),'{"components":[1]}');
   assert.equal(fs.existsSync(path.join(f.data,'runtime.json')),false);
+  assert.equal(fs.existsSync(path.join(f.data,'native-hardware/logs/OpenRGB_legacy.log')),false);
+  assert.equal(fs.existsSync(path.join(f.data,'native-hardware/plugins/OpenRGBEffectsPlugin.dll')),false);
+  assert.equal(fs.readFileSync(path.join(f.data,'native-hardware/OpenRGB.json'),'utf8'),'{"profile":"hardware"}');
+  assert.equal(fs.readFileSync(path.join(f.data,'native-hardware/plugins/settings/SchedulerSettings.json'),'utf8'),'{"tasks":["my schedule"]}');
   assert.equal(JSON.parse(fs.readFileSync(path.join(f.data,'app-settings.json'))).autoStart,false);
   assert.equal(fs.readFileSync(path.join(f.install,'profile-path.txt'),'utf8').trim(),f.data);
   assert.equal(fs.readFileSync(path.join(f.source,'app-settings.json'),'utf8').includes('"autoStart":true'),true);
@@ -41,10 +49,28 @@ test('install, update, rollback and uninstall preserve a separate profile',()=>{
   assert.equal(fs.existsSync(path.join(f.install,'current')),false);assert.equal(fs.existsSync(path.join(f.data,'hardware/studio/layout.json')),true);
  }finally{f.cleanup();}
 });
+test('an update remains bound to the installation and profile that requested it',()=>{
+ const f=fixture();try{
+  const first=f.release('0.6.0','first'),second=f.release('0.7.0','second');
+  installRelease({packageDir:first,installDir:f.install,dataDir:f.data});
+  const app=path.join(f.install,'current','app');
+  const target=resolveUpdateTarget(app,f.data);
+  assert.deepEqual(verifyUpdateTarget(target),{installDir:f.install,dataDir:f.data,sourceProfile:''});
+  assert.throws(()=>resolveUpdateTarget(app,f.source),/профилем этой установки/);
+  assert.throws(()=>resolveUpdateTarget(path.join(f.install,'previous','app'),f.data),/переносимая/);
+  assert.throws(()=>verifyUpdateTarget({...target,installId:'other'}),/Установка изменилась/);
+  const other=path.join(f.root,'another-installation');
+  assert.throws(()=>installRelease({packageDir:second,installDir:other,dataDir:f.source,updateTarget:target}),/Пути установки/);
+  assert.equal(fs.existsSync(other),false);
+  assert.equal(installRelease({packageDir:second,installDir:f.install,dataDir:f.data,updateTarget:target}).operation,'update');
+  assert.throws(()=>verifyUpdateTarget(target),/Установка изменилась/);
+ }finally{f.cleanup();}
+});
 test('installer rejects damaged releases, occupied data and running engines',()=>{
  const f=fixture();try{
   const first=f.release('0.6.0','first');
   f.write(f.data,'other.json','unrelated');
+  f.write(f.data,'hardware/studio/game-auth.json','{"token":"not-a-generated-token"}');
   assert.throws(()=>installRelease({packageDir:first,installDir:f.install,dataDir:f.data}),/not an existing Rayloom profile/);
   assert.equal(fs.existsSync(path.join(f.install,'current')),false);
   fs.rmSync(f.data,{recursive:true});
@@ -55,6 +81,19 @@ test('installer rejects damaged releases, occupied data and running engines',()=
   f.write(f.data,'runtime.json',JSON.stringify({pid:process.pid}));
   assert.throws(()=>installRelease({packageDir:first,installDir:f.install,dataDir:f.data}),/running/);
   assert.throws(()=>uninstallRelease({installDir:f.install,dataDir:f.data}),/running/);
+ }finally{f.cleanup();}
+});
+test('first install preserves the profile of a previous launch before a layout was saved',()=>{
+ const f=fixture();try{
+  const first=f.release('1.0.0','first');
+  const auth='hardware/studio/game-auth.json',original=JSON.stringify({token:'a'.repeat(48)});
+  f.write(f.data,'Code Cache/js/cache','electron-cache');
+  f.write(f.data,auth,original);
+  const result=installRelease({packageDir:first,installDir:f.install,dataDir:f.data});
+  assert.equal(result.operation,'install');
+  assert.equal(result.migrated,false);
+  assert.equal(fs.readFileSync(path.join(f.data,auth),'utf8'),original);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.data,'.rayloom-profile.json'),'utf8')).product,'Rayloom');
  }finally{f.cleanup();}
 });
 test('explicit profile deletion requires the matching installation marker',()=>{
@@ -78,3 +117,26 @@ test('reinstall adopts a preserved profile without replacing its settings',()=>{
   assert.equal(fs.existsSync(path.join(f.install,'current/Rayloom.exe')),true);
  }finally{f.cleanup();}
 });
+
+test('legacy Electron debug.log is allowed only in an installed release',()=>{
+ const f=fixture();try{
+  const first=f.release('1.0.2','old'),second=f.release('1.0.4','new');
+  const log='electron/debug.log';
+  f.write(first,log,'unexpected log in the distribution');
+  assert.throws(()=>installRelease({packageDir:first,installDir:f.install,dataDir:f.data}),/manifest mismatch/);
+  fs.unlinkSync(path.join(first,log));
+  installRelease({packageDir:first,installDir:f.install,dataDir:f.data});
+  const current=path.join(f.install,'current');
+  f.write(current,log,'legacy Electron diagnostic');
+  f.write(current,'electron/unknown.dll','unrecognized executable');
+  assert.throws(()=>installRelease({packageDir:second,installDir:f.install,dataDir:f.data}),/manifest mismatch/);
+  fs.unlinkSync(path.join(current,'electron/unknown.dll'));
+  f.write(current,'Rayloom.exe','tampered');
+  assert.throws(()=>uninstallRelease({installDir:f.install,dataDir:f.data}),/manifest mismatch/);
+  f.write(current,'Rayloom.exe','old');
+  assert.equal(installRelease({packageDir:second,installDir:f.install,dataDir:f.data}).version,'1.0.4');
+  assert.equal(rollbackRelease({installDir:f.install,dataDir:f.data}).version,'1.0.2');
+  assert.equal(uninstallRelease({installDir:f.install,dataDir:f.data}).dataPreserved,true);
+ }finally{f.cleanup();}
+});
+

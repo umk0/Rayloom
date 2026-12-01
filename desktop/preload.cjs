@@ -1,6 +1,7 @@
 const {contextBridge,ipcRenderer}=require('electron');
 contextBridge.exposeInMainWorld('rayloom',{
   platform:process.platform,
+  sensorProvider:action=>ipcRenderer.invoke('rayloom:sensor-provider',action),
   effectPreview:(method,params={})=>ipcRenderer.invoke('rayloom:effect-preview',method,params),
   studio:(method,params={})=>ipcRenderer.invoke('rayloom:studio',method,params),
   canvas:(method,params={})=>ipcRenderer.invoke('rayloom:canvas',method,params),

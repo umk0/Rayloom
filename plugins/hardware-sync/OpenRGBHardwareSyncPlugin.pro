@@ -27,10 +27,7 @@ MAJOR       = 1
 MINOR       = 0
 SUFFIX      = 
 
-SHORTHASH   = $$system("git rev-parse --short=7 HEAD")
-LASTTAG     = "release_"$$MAJOR"."$$MINOR
-COMMAND     = "git rev-list --count "$$LASTTAG"..HEAD"
-COMMITS     = $$system($$COMMAND)
+!include(../../scripts/native-metadata.pri): error(Cannot load Rayloom native metadata)
 
 VERSION_NUM = $$MAJOR"."$$MINOR"."$$COMMITS
 VERSION_STR = $$MAJOR"."$$MINOR
@@ -60,15 +57,6 @@ message("VERSION_DEB: "$$VERSION_DEB)
 message("VERSION_WIX: "$$VERSION_WIX)
 message("VERSION_AUR: "$$VERSION_AUR)
 message("VERSION_RPM: "$$VERSION_RPM)
-
-#-----------------------------------------------------------------------------------------------#
-# Automatically generated build information                                                     #
-#-----------------------------------------------------------------------------------------------#
-win32:BUILDDATE = $$system(date /t)
-unix:BUILDDATE  = $$system(date -R -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}")
-GIT_COMMIT_ID   = $$system(git --git-dir $$_PRO_FILE_PWD_/.git --work-tree $$_PRO_FILE_PWD_ rev-parse HEAD)
-GIT_COMMIT_DATE = $$system(git --git-dir $$_PRO_FILE_PWD_/.git --work-tree $$_PRO_FILE_PWD_ show -s --format=%ci HEAD)
-GIT_BRANCH      = $$system(git --git-dir $$_PRO_FILE_PWD_/.git --work-tree $$_PRO_FILE_PWD_ rev-parse --abbrev-ref HEAD)
 
 #-----------------------------------------------------------------------------------------------#
 # Metadata                                                                                      #
@@ -200,17 +188,9 @@ win32:DEFINES +=                                                                
     WIN32_LEAN_AND_MEAN                                                                         \
 
 win32:{
-    INCLUDEPATH += dependencies/lhwm-cpp-wrapper
-    DEPENDPATH += dependencies/lhwm-cpp-wrapper
-    HEADERS += dependencies/lhwm-cpp-wrapper/lhwm-cpp-wrapper.h
-}
-
-win32:CONFIG(debug, debug|release):contains(QMAKE_TARGET.arch, x86_64) {
-    LIBS += -L$$PWD/dependencies/lhwm-cpp-wrapper/x64/Debug -llhwm-cpp-wrapper
-}
-
-win32:CONFIG(release, debug|release):contains(QMAKE_TARGET.arch, x86_64) {
-    LIBS += -L$$PWD/dependencies/lhwm-cpp-wrapper/x64/Release -llhwm-cpp-wrapper
+    QT += network
+    HEADERS += WindowsSensorProvider.h
+    SOURCES += WindowsSensorProvider.cpp
 }
 
 #-----------------------------------------------------------------------------------------------#

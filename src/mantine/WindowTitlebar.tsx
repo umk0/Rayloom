@@ -20,5 +20,10 @@ export function WindowTitlebar({onError}:{onError?:(message:string)=>void}){
  const close=control('close','Закрыть редактор, оставить подсветку',<X size={16}/>,true);
  const minimize=control('minimize','Свернуть окно',<Minus size={16}/>);
  const maximize=control('maximize','Развернуть или восстановить окно',expanded?<Copy size={13}/>:<Square size={13}/>);
- return <header className={'ray-window-bar'+(mac?' platform-mac':'')}><div className="window-drag"/><Group gap={4} className="window-controls">{mac?<>{close}{minimize}{maximize}</>:<>{control('hide','Скрыть в трей',<PanelBottomClose size={15}/>)}{minimize}{maximize}{close}</>}</Group></header>;
+ return <header className={'ray-window-bar'+(mac?' platform-mac':'')}>
+  <div className="window-drag">
+   <div className="ray-wordmark"><img src="./brand/rayloom-lightscore-wordmark.png" alt="Rayloom" draggable={false}/></div>
+  </div>
+  <Group gap={4} wrap="nowrap" className="window-controls">{mac?<>{close}{minimize}{maximize}</>:<>{control('hide','Скрыть в трей',<PanelBottomClose size={15}/>)}{minimize}{maximize}{close}</>}</Group>
+ </header>;
 }

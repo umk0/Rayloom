@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 const root = process.cwd();
@@ -49,13 +48,16 @@ if (fs.existsSync(manifest)) {
   }
 }
 
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'rayloom-mbedtls-'));
 fs.mkdirSync(path.dirname(destination), {recursive: true});
+const work = fs.mkdtempSync(path.join(path.dirname(destination), '.mbedtls-source-'));
 const stage = fs.mkdtempSync(path.join(path.dirname(destination), '.mbedtls-'));
 try {
   console.log(`${release}: extracting the verified source archive.`);
-  const tar = path.join(process.env.SystemRoot, 'System32', 'tar.exe');
-  execFileSync(tar, ['-xf', archive, '-C', work], {stdio: ['ignore', 'inherit', 'inherit'], timeout: 120000});
+  const sevenZip = path.join(process.env.ProgramFiles, '7-Zip', '7z.exe');
+  const extractOptions = {stdio: ['ignore', 'inherit', 'inherit'], timeout: 120000, windowsHide: true};
+  for (const input of [archive, path.join(work, `${release}.tar`)]) {
+    execFileSync(sevenZip, ['x', '-y', '-bso0', '-bsp0', `-o${work}`, input], extractOptions);
+  }
   const tree = path.join(work, release);
   // Keep the temporary checkout path out of __FILE__ and compiler metadata.
   const compilerFlags = `/Brepro /d1trimfile:"${work}"`;

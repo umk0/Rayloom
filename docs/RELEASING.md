@@ -1,6 +1,6 @@
 # Releasing Rayloom
 
-The Windows workflow supports manual builds and version tags. It archives the installer, its SHA-256 sidecar, a portable ZIP and corresponding source in CI. A maintainer can ask it to prepare a draft release for an existing version tag. Review and publish the draft only after the clean-install, upgrade, rollback, uninstall and real-device checks.
+The Windows workflow supports manual builds and version tags. It archives the installer, its SHA-256 sidecar, a portable ZIP and corresponding source in CI. The workflow has read-only repository access. Create a draft on GitHub and attach the verified artifacts after checking a clean install, upgrade, rollback, uninstall and real devices.
 
 ## Update contract
 

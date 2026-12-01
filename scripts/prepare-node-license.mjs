@@ -12,11 +12,9 @@ const pinned='v24.15.0',expected='4573185d56580da2b890ba34a85a409257640f1c5632ea
 const version=execFileSync(executable,['--version'],{encoding:'utf8'}).trim();
 if(version!==pinned)throw Error(`Bundled Node ${version} needs its own pinned license; expected ${pinned}`);
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-if(fs.existsSync(license)){
- if(digest(fs.readFileSync(license))!==expected)throw Error('Bundled Node license hash mismatch');
-}else{
+if(!fs.existsSync(license)||digest(fs.readFileSync(license))!==expected){
  const url=`https://raw.githubusercontent.com/nodejs/node/${pinned}/LICENSE`;
- const response=await fetch(url);if(!response.ok)throw Error(`Node license download failed: HTTP ${response.status}`);
+ const response=await fetch(url,{signal:AbortSignal.timeout(30000)});if(!response.ok)throw Error(`Node license download failed: HTTP ${response.status}`);
  const bytes=Buffer.from(await response.arrayBuffer());
  if(digest(bytes)!==expected)throw Error('Downloaded Node license hash mismatch');
  fs.writeFileSync(license,bytes);

@@ -9,8 +9,6 @@ if (-not $SkipNodeCopy) {
     $installedNode = (Get-Command node.exe).Source
     if ([IO.Path]::GetFullPath($installedNode) -ne [IO.Path]::GetFullPath((Join-Path $nodePath 'node.exe'))) {
         Copy-Item -LiteralPath $installedNode -Destination (Join-Path $nodePath 'node.exe') -Force
-        $installedLicense = Join-Path (Split-Path -Parent $installedNode) 'LICENSE'
-        if (Test-Path -LiteralPath $installedLicense) { Copy-Item -LiteralPath $installedLicense -Destination (Join-Path $nodePath 'LICENSE') -Force }
     }
 }
 if (-not (Test-Path -LiteralPath (Join-Path $nodePath 'node.exe'))) { throw 'Standalone Node runtime is missing' }

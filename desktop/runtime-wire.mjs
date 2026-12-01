@@ -4,6 +4,9 @@ import {StringDecoder} from 'node:string_decoder';
 import {timingSafeEqual} from 'node:crypto';
 
 export const pipePath=name=>process.platform==='win32'?'\\\\.\\pipe\\'+name:name;
+export function runtimeLockEndpoint(name,{platform=process.platform,uid=process.getuid?.()}={}){
+ return platform==='linux'?'\0rayloom-'+uid+'-'+name:pipePath(name);
+}
 const LIMIT=2*1024*1024;
 export const isLoopbackAddress=address=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(address);
 export function runtimeEndpoint(descriptor){

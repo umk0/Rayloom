@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*']
     paths: ['core/**', 'plugins/**', 'desktop/**', 'shared/**', 'scripts/*linux*', '.github/workflows/linux.yml']
   pull_request:
     paths: ['core/**', 'plugins/**', 'desktop/**', 'shared/**', 'scripts/*linux*', '.github/workflows/linux.yml']
@@ -28,6 +29,10 @@ jobs:
         with:
           node-version: '24.15.0'
           cache: npm
+      - name: Check version tag
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "$GITHUB_REF_TYPE" != tag || test "$GITHUB_REF_NAME" = "v$version"
       - name: Install native dependencies
         run: |
           sudo apt-get update

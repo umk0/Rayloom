@@ -2,7 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import {randomBytes} from 'node:crypto';
-import {RuntimeConnection,runtimeEndpoint,isLoopbackAddress,receiveLines,authenticated,pipePath} from '../desktop/runtime-wire.mjs';
+import {RuntimeConnection,runtimeEndpoint,isLoopbackAddress,receiveLines,authenticated,pipePath,runtimeLockEndpoint} from '../desktop/runtime-wire.mjs';
+
+test('Linux runtime locks use user-scoped abstract sockets and leave Windows names intact',()=>{
+ const name='rayloom-runtime-fixture';
+ assert.equal(runtimeLockEndpoint(name,{platform:'linux',uid:1000}),'\0rayloom-1000-'+name);
+ assert.notEqual(runtimeLockEndpoint(name,{platform:'linux',uid:1000}),runtimeLockEndpoint(name,{platform:'linux',uid:1001}));
+ assert.equal(runtimeLockEndpoint(name,{platform:'win32'}),pipePath(name));
+});
 
 test('TCP descriptor always targets IPv4 loopback and cannot redirect its token',()=>{
  assert.deepEqual(runtimeEndpoint({version:2,port:43567,host:'203.0.113.10',pipe:'arbitrary'}),{host:'127.0.0.1',port:43567});

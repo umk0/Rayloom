@@ -23,6 +23,8 @@ async function open(platform, width, pendingFirstRun=false) {
     const fixture = { mode: 'hardware', provider: 'missing', sensors: 0, hostAvailable: false, actions: [], shouldFail: true,
       firstRun:sessionStorage.getItem('first-run-done')!=='yes'&&pendingFirstRun, firstRunChoices:[], cancelPermission:pendingFirstRun };
     window.fixture = fixture;
+    fixture.updateListeners=new Set();
+    fixture.updateResult={status:'current'};
     const empty = { version: 1, components: [], groups: [{ id: 'all', name: 'Всё пространство', members: [] }] };
     window.rayloom = {
       platform,
@@ -45,8 +47,15 @@ async function open(platform, width, pendingFirstRun=false) {
         return { mode: fixture.mode, layout: empty, plugins: [], running: false };
       },
       effects: async method => method === 'catalog' ? [] : {},
-      onUpdateAvailable: () => () => {},
-      update: async () => ({status:'current'}),
+      onUpdateAvailable: callback => {
+        fixture.updateListeners.add(callback);
+        return () => fixture.updateListeners.delete(callback);
+      },
+      update: async action => {
+        if(action==='check')return fixture.updateResult;
+        fixture.actions.push(action);
+        return {status:'opened'};
+      },
       plugin: async id => {
         if (id !== 'hardware-sync') return {};
         if (!fixture.hostAvailable && fixture.mode === 'hardware') {
@@ -211,6 +220,16 @@ try {
   await languagePage.locator('.studio-nav').getByRole('button',{name:'Settings',exact:true}).waitFor();
   assert.equal(await languagePage.locator('html').getAttribute('lang'),'en');
   console.log('PASS language picker persists the English navigation and update screen');
+  await languagePage.evaluate(()=>{
+    const fixture=window.fixture;
+    fixture.updateResult={status:'available',current:'1.0.5',latest:'1.0.6',kind:'release-page'};
+    for(const notify of fixture.updateListeners)notify(fixture.updateResult);
+  });
+  const notification=languagePage.getByRole('alert').filter({hasText:'Rayloom 1.0.6 is available'});
+  await notification.getByRole('button',{name:'Updates',exact:true}).click();
+  await languagePage.getByRole('button',{name:'View release on GitHub'}).click();
+  assert.ok(await languagePage.evaluate(()=>window.fixture.actions.includes('open-release')));
+  console.log('PASS stable release notification offers the correct action for a portable copy');
 
   const mac = await open('darwin', 1100, true);
   const macTitlebar = await titlebar(mac);

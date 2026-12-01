@@ -3,8 +3,8 @@
 | Platform | Build path | Acceptance required |
 | --- | --- | --- |
 | Windows x64 | Windows Setup and portable ZIP | Clean install, upgrade, rollback, virtual controller and representative real RGB devices. |
-| Windows ARM64 | Porting target | Native Qt, compiler/runtime, HID and USB inputs, memory access, Setup and update assets on ARM64. Test x64 emulation separately. |
-| Windows x86 | Porting target | Compatible Electron, Qt, Node and native dependencies plus tests on a real 32-bit Windows installation. |
+| Windows ARM64 | Source checks on Windows 11 ARM64 | Native Qt, compiler/runtime, HID and USB inputs, memory access, Setup and update assets on ARM64. Test x64 emulation separately. |
+| Windows x86 (32-bit) | Outside the current Electron support range | [Electron 45 release notes](https://releases.electronjs.org/release/v45.0.0). |
 | Linux x64 and ARM64 | Experimental Ubuntu 24.04 source build | Virtual smoke test on each runner. Physical device access, distribution packaging and desktop integration need separate acceptance. |
 | Windows 7, 8, 8.1 | Outside the current Electron support range | [Electron platform notice](https://www.electronjs.org/blog/windows-7-to-8-1-deprecation-notice). |
 | macOS | Community contribution | Platform-specific maintenance and a contributor with test hardware. |

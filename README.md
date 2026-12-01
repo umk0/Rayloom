@@ -24,7 +24,8 @@ Rayloom checks GitHub Releases at startup and periodically while open. On suppor
 | Platform | Status |
 | --- | --- |
 | Windows 10 and 11, x64 | Current Windows package target. Device support varies by controller and access permissions. |
-| Windows ARM64 and x86 | Porting targets. Native dependencies and installation need architecture-specific validation. |
+| Windows ARM64 | Source checks on a native ARM64 runner. The native package is a porting target. |
+| Windows x86 (32-bit) | Outside the support range of the current Electron runtime. |
 | Linux x64 and ARM64 | Experimental source builds. Virtual controller CI and physical device testing are tracked separately. |
 | Windows 7, 8 and 8.1 | Outside the support range of the current Electron runtime. |
 | macOS | Community contributions are welcome. |

@@ -1,35 +1,32 @@
 # Rayloom SDK v1
 
-SDK для новых пространственных эффектов и шаблонов LED. Это исполняемый контракт, а не только предложение архитектуры: пример Reactor проверяется загрузчиком, появляется в Electron и отправляет кадры через ядро OpenRGB.
+The SDK adds spatial effects and LED templates through a declarative JSON manifest. Rayloom validates the manifest, shows the declared controls in the editor and renders the output through the OpenRGB core.
 
-Каждый эффект может объявить **свои параметры**: цвет, число с диапазоном и шагом, переключатель, выбор режима. Интерфейс показывает только объявленные настройки. Пример с реально работающими контролами: [`examples/parameter-pulse/manifest.json`](examples/parameter-pulse/manifest.json). Подробный контракт и путь значения до кадра: [Параметры эффектов](../docs/EFFECT-PARAMETERS.md).
+Start with [Reactor](examples/reactor/manifest.json) or [Parameter Pulse](examples/parameter-pulse/manifest.json). For JavaScript-based effects, use the separate [HTML Canvas editor](../docs/CANVAS-EFFECTS.md).
 
-Для эффектов на JavaScript доступен встроенный [HTML Canvas редактор](../docs/CANVAS-EFFECTS.md): отдельный renderer, параметры, игровые события и проекция на группу устройств. Декларативный SDK ниже остаётся способом описывать формулы непосредственно в мировых XYZ-координатах.
+## Create a pack
 
-## Первый плагин
+1. Copy the `sdk/examples/reactor` directory and set a unique reverse-domain ID, name, author and version.
+2. Edit the three RGB expressions. Each output color channel is clamped to 0–1.
+3. Run `node sdk/validate.mjs path/to/manifest.json`.
+4. In Extensions, choose **Install from folder** and select the pack. Rayloom installs the validated manifest.
+5. Choose the effect from the community section of the effect library, assign a group, adjust parameters and apply it.
 
-1. Скопируйте папку `sdk/examples/reactor`.
-2. Задайте уникальный `id` вида `com.example.mylights`, имя, автора и версию.
-3. Измените три выражения `rgb`. Результат каждого канала ограничивается диапазоном 0…1.
-4. Выполните `node sdk/validate.mjs путь/manifest.json`.
-5. В приложении откройте **Расширения → Установить из папки**. Rayloom проверяет и сохраняет только `manifest.json`.
-6. Выберите эффект в **Моя подсветка → Показать все → Сообщество**, настройте его параметры, назначьте группу, нажмите «Включить».
+Use Virtual Studio to test rendered colors. Virtual and physical profiles keep separate settings.
 
-Рекомендуемый цикл разработки — виртуальная студия. Приложение показывает реальные выходные цвета виртуального контроллера. Настройки аппаратного и виртуального режимов разделены.
-
-## Контракт
+## Manifest
 
 ```json
 {
   "schemaVersion": 1,
   "id": "com.example.depth",
-  "name": "Глубина",
+  "name": "Depth",
   "version": "1.0.0",
   "author": "Example",
   "license": "GPL-2.0-or-later",
   "effects": [{
     "id": "depth",
-    "name": "Глубина",
+    "name": "Depth",
     "rgb": [
       {"op":"fract","args":[{"op":"div","args":[{"var":"z"},200]}]},
       0.3,
@@ -37,66 +34,45 @@ SDK для новых пространственных эффектов и ша�
     ]
   }],
   "templates": [
-    {"id":"ring-12","name":"Кольцо 12 LED","kind":"ring","count":12,"radius":60}
+    {"id":"ring-12","name":"12 LED ring","kind":"ring","count":12,"radius":60}
   ]
 }
 ```
 
-Формат выражения: число, `{"var":"имя"}` или `{"op":"операция","args":[...]}`.
+An expression is a number, `{"var":"name"}` or `{"op":"operation","args":[...]}`. Effects can declare numeric ranges, colors, toggles and selections. See the [effect parameter contract](../docs/EFFECT-PARAMETERS.md) for examples.
 
-| Переменная | Значение |
-|---|---|
-| x, y, z | Мировые координаты LED в мм после масштаба, поворотов X → Y → Z и переноса |
-| t | Секунды с запуска эффекта |
-| index | Индекс LED в выбранной группе; не идентификатор физического устройства |
-| health, ammo | Последнее игровое значение 0…1; начальное значение 1 |
-| speed | Скорость пользователя 0…10 |
-| scale | Пространственный масштаб пользователя 1…2000 мм |
-| brightness | Общая яркость 0…1; итоговая яркость применяется движком отдельно |
+| Variable | Value |
+| --- | --- |
+| `x`, `y`, `z` | World coordinates in mm after scaling, X → Y → Z rotation and translation |
+| `t` | Seconds since the effect started |
+| `index` | LED index in the selected group |
+| `health`, `ammo` | Most recent game values in 0–1, initially 1 |
+| `speed` | User speed in 0–10 |
+| `scale` | User spatial scale in 1–2,000 mm |
+| `brightness` | Overall brightness in 0–1, applied separately to the final result |
 
-Бинарные операции: add, sub, mul, div, min, max. Унарные: sin, cos, abs, fract, clamp, sqrt. Углы sin/cos в радианах; clamp ограничивает 0…1; деление на ноль возвращает 0. Не умножайте RGB на brightness без необходимости: общая яркость будет применена ещё раз.
+Binary operations are `add`, `sub`, `mul`, `div`, `min` and `max`. Unary operations are `sin`, `cos`, `abs`, `fract`, `clamp` and `sqrt`. Trigonometric angles are in radians. Division by zero returns 0. Applying `brightness` in the formula multiplies the final output twice.
 
-Максимум 32 эффекта и 64 шаблона в пакете. Выражение одного канала — не более 512 узлов и 16 уровней. Manifest — до 256 КБ. Загрузчик отклоняет неизвестные операции, переменные, повторные ID эффектов и недопустимые значения.
+A pack can include up to 32 effects and 64 templates. A channel can use up to 512 nodes at 16 levels of nesting. The manifest is limited to 256 KB. Templates can describe lines, rings and grids with 1–4,096 LEDs. Radius and spacing are in mm. Users choose the starting LED when applying a template.
 
-Шаблоны: line, ring, grid; count 1…4096, radius/spacing в мм, columns для матрицы. При применении пользователь задаёт первый физический LED. Шаблон не является подтверждением соответствия конкретной модели оборудования.
+## Game events
 
-## Игровые события
-
-Приёмник выключен по умолчанию. Включается в «Сцены и игры», слушает только 127.0.0.1:19421. POST /events:
+The optional receiver listens on `127.0.0.1:19421`. Send `POST /events` with the local token and a finite `health` or `ammo` value in 0–1.
 
 ```json
 {"token":"LOCAL_TOKEN","event":{"name":"health","value":0.15}}
 ```
 
-Допустимы health и ammo. Значение — конечное число 0…1. Токен создаётся локально в файле game-auth.json; в интерфейсе и журналах не выводится. Экспорт GSI-конфига содержит этот токен, поэтому конфигурацию нельзя публиковать как общий пример.
+Keep `game-auth.json` and exported game configurations private. They contain the local authentication token. The `POST /gsi` adapter accepts compatible Game State Integration payloads, including `auth.token`, `player.state.health` and the active weapon's ammo values. The last event stays active until the next event or an engine restart.
 
-POST /gsi принимает auth.token, player.state.health (0…100), player.weapons.*.state=active, ammo_clip и ammo_clip_max. Экспортированный .cfg предназначен для игр с совместимым Game State Integration. Проверен HTTP-поток на синтетических данных, реальная игровая сессия пока не проверялась. Универсального автоматического API для всех игр нет: каждому семейству нужен адаптер.
+## Runtime boundaries
 
-Для встроенных пространственных эффектов флажок тревоги даёт красную пульсацию при health < 0.3, после восстановления возвращает базовый эффект. Плагины могут использовать health/ammo в собственных формулах. Нативные эффекты OpenRGB не получают этот override. Последнее событие сохраняется в памяти до нового события или перезапуска; автоматическое определение выхода из игры пока не реализовано.
+The SDK executes declarative expressions with no file, network, Node or JavaScript access. Rayloom installs validated manifests atomically, rejects linked paths, and retains the previous pack if validation fails. A background worker computes frames and skips a frame when a previous output write is pending.
 
-## Выполнение и ограничения
+The workspace supports up to 128 components and 16,384 LEDs. The native core validates every target before writing colors. One spatial scene owns the selected lighting group at a time. When components overlap, the last component in layout order controls the shared LED.
 
-- Manifest — данные. Нет eval, Node API, доступа к файлам/сети или произвольного JS.
-- При установке Rayloom заменяет проверенный manifest целиком. Если новая версия пакета некорректна, предыдущая версия остаётся доступной. Ссылки на файлы manifest и папки установленных пакетов отклоняются. Диагностика повреждённого пакета видна в списке расширений.
-- Интерпретатор кадров работает в отдельном worker фонового движка. Целевая частота задаётся в приложении, при незавершённой отправке кадр пропускается. Это не гарантия заданного FPS на любом оборудовании.
-- До 128 компонентов и 16 384 LED в пространстве. Нативное ядро проверяет весь пакет адресов перед записью цветов.
-- Одновременно активна одна пространственная сцена с выбранной группой. Запуск останавливает другие источники записи: Effects, Hardware Sync, E1.31, Scheduler, HTTP Hook и зарегистрированные Visual Map. Пользователь может снова включить их в расширенных инструментах, при этом пространственный движок останавливается.
-- Пересекающиеся назначения одного физического LED получают цвет последнего компонента по порядку. Для независимых вентиляторов используйте непересекающиеся диапазоны.
-- Произвольные веб-панели, исполняемые JS/Wasmtime-плагины, магазин, подписи пакетов, отдельные процессы для каждого плагина и горячая выгрузка нативных DLL не реализованы.
+## Port an OpenRGB plugin
 
-## Миграция из OpenRGB
+Native plugins use the platform's C++ and Qt toolchain. Preserve OpenRGB Plugin API 5, IID, vtable and license notices. Use the existing `OnSDKCommand` bridge with validated JSON and keep Qt operations on its main thread. The Electron UI should expose a narrow, explicit IPC surface for each panel.
 
-Фоновый движок Rayloom загружает встроенные DLL из каталога программы.
-Размещение DLL в профиле не добавляет нативный плагин в Rayloom.
-Для разработки нативной панели используйте сборку исходников:
-
-1. Сохраните исходный Plugin API 5, IID, vtable и лицензию. Бинарник должен соответствовать платформе, компилятору и Qt.
-2. Разделите алгоритм/состояние и видимую Qt-панель. В существующих портах скрытые Qt-виджеты пока сохраняются там, где на них завязана логика.
-3. Добавьте JSON-методы через существующий OnSDKCommand, не расширяя ABI. Проверяйте вход, выполняйте действия Qt на его главном потоке. См. [PLUGIN-PROTOCOL.md](../docs/PLUGIN-PROTOCOL.md).
-4. Перенесите настройки в React/HeroUI; добавьте узкий разрешённый IPC-контракт в main/preload, не открывайте renderer произвольный RPC или файловую систему.
-5. Сохраните старые форматы профилей; обеспечьте остановку, повторное включение, отключение контроллера и завершение приложения.
-6. Проверьте профиль, реальные выходные кадры на виртуальном устройстве, ошибки параметров и чистый выход ядра. После этого проверяйте конкретное оборудование.
-
-Простой RGB-алгоритм можно переписать в формулы SDK. Аудиозахват, видео, сложный C++ и Qt невозможно автоматически перевести в этот ограниченный формат. Для них нужен нативный адаптер или будущий расширенный runtime.
-
-Оригинальная неизменённая Effects DLL отдельно проверяется `npm run test:core`. Новые Electron-панели используют изменённые сборки семи плагинов. Это не обещание совместимости любых будущих ABI.
+Keep compatible profiles readable. Verify start, stop, reconnect and clean shutdown on a virtual controller before testing physical devices. See the [plugin protocol](../docs/PLUGIN-PROTOCOL.md) and [contributor guide](../CONTRIBUTING.md).

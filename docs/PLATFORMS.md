@@ -11,6 +11,12 @@
 
 CI runner support is not the same as equivalent device support. On Linux, run as a regular user and use the appropriate upstream OpenRGB udev rules and device-group permissions. Avoid running the desktop application as root.
 
+## Windows ARM64 port
+
+Source CI runs on a native Windows 11 ARM64 runner. A release needs matching ARM64 builds of the Qt libraries, RGB core, plugins, standalone Node binary and Windows launchers. The Windows bootstrap and artifact manifest currently pin x64 dependencies. Extend the lock with ARM64-specific inputs and checksums before adding a packaging lane. Verify each USB, HID and low-level memory dependency against its upstream ARM64 support and test x64 emulation separately.
+
+Once a native package is available, add architecture-specific installer assets and have the updater select them by platform and architecture. The existing x64 asset name remains the compatibility contract for installed x64 copies.
+
 ## Linux build
 
 On Ubuntu 24.04 install:

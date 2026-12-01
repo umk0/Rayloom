@@ -1,6 +1,6 @@
 # Localization
 
-English is the source language for new messages. The repository has an English README and a separate Russian README. Initial app coverage includes navigation, first launch and the update experience. Other screens, native dialogs, error details and plugins can still use their original language.
+English is the source language for new messages. The repository has an English README and a separate Russian README. Initial app coverage includes navigation, first launch and the update experience. Primary workspace controls are available in English and Russian. Other screens, native dialogs, error details and plugins can still use their original language.
 
 The initial catalog includes English, Spanish, French, Portuguese, German, Russian, Ukrainian, Polish, Italian, Turkish, Simplified Chinese, Traditional Chinese, Hindi, Bengali, Arabic, Urdu, Indonesian, Japanese and Korean. Priorities combine total speaker counts, existing UI coverage and community review. [Ethnologue 200](https://www.ethnologue.com/insights/ethnologue200/).
 

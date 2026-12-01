@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createTranslator,languages,messageKeys,resolveLocale} from '../shared/locale.mjs';
+import {createTranslator,languages,messageKeys,resolveLocale,validateLocales} from '../shared/locale.mjs';
 
 test('locales follow the OS language, including both Chinese scripts',()=>{
  assert.equal(resolveLocale(['xyz','es-MX']),'es');
@@ -10,6 +10,7 @@ test('locales follow the OS language, including both Chinese scripts',()=>{
 });
 
 test('each language has all navigation, setup and update messages',()=>{
+ validateLocales();
  for(const locale of Object.keys(languages)){
   const translate=createTranslator(locale);
   for(const key of messageKeys)assert.ok(translate(key,{version:'1.0.5'}).trim(),locale+' '+key);

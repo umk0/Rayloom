@@ -40,12 +40,60 @@ const messages={
  it:['La mia illuminazione','Dispositivi','Scene','Crea','Estensioni','Impostazioni','La mia scrivania','Lingua','Lingua di sistema','Ti diamo il benvenuto in Rayloom','Usa l’illuminazione RGB della memoria','Windows chiederà il permesso di accedere all’illuminazione della memoria.','Avvia l’illuminazione con Windows','Rayloom ripristinerà l’ultima scena all’accesso.','Autorizza la richiesta di Windows se compare. Rayloom aggiornerà poi l’elenco dei dispositivi.','Attendi la fine della ricerca dei dispositivi.','Ignora','Continua','Aggiornamenti','Rayloom controlla le versioni su GitHub all’avvio e ogni 6 ore.','Cerca aggiornamenti','Rayloom {version} è disponibile','Aggiorna e riavvia','Apri la versione su GitHub','Installazione dell’aggiornamento…','Non ci sono ancora versioni stabili','Hai la versione più recente','Ricerca di aggiornamenti…','Impossibile aggiornare Rayloom','L’aggiornamento è pronto per il download.'],
 };
 
+const workspace={
+ navigation:['Main navigation','Основная навигация'],
+ groups:['Groups','Группы'],
+ builtInScene:['Layered effects scene','Сцена из эффектов'],
+ extensionSettings:['Extension settings','Настройки расширения'],
+ maps:['Maps and gradients','Карты и градиенты'],
+ deviceError:['Cannot reach devices','Нет связи с устройствами'],
+ discovering:['Discovering devices…','Ищем устройства…'],
+ playing:['Lighting is active','Подсветка работает'],
+ paused:['Lighting is paused','Подсветка на паузе'],
+ deviceCount:['Devices ({count})','Устройства ({count})'],
+ componentCount:['Components ({count})','Компоненты ({count})'],
+ backToExtensions:['Back to extensions','К расширениям'],
+ virtualStudio:['Virtual Studio · simulated devices','Виртуальная студия · тестовое оборудование'],
+ change:['Change','Изменить'],
+ incompleteDevices:['Some devices cannot be controlled','Подсветка доступна не на всех устройствах'],
+ checkDevices:['Check devices','Проверить устройства'],
+ loadingScreen:['Opening section…','Открываем раздел…'],
+ space:['Device workspace','Пространство устройств'],
+ lightingGroup:['Lighting group','Группа подсветки'],
+ editGroups:['Manage groups','Настроить группы'],
+ brightness:['Brightness','Яркость'],
+ layoutSaved:['Layout saved','Расположение сохранено'],
+ layoutChanged:['Unsaved layout changes','Расположение изменено'],
+ saveLayout:['Save layout','Сохранить расположение'],
+ selection:['Selection properties','Свойства выбранного объекта'],
+ effect:['Effect','Эффект'],
+ device:['Device','Устройство'],
+ nativeRunning:['A layered scene is playing','Сейчас работает сцена из эффектов'],
+ applying:['Applying settings…','Применяем настройки…'],
+ dirty:['Unapplied changes','Есть неприменённые изменения'],
+ applyHint:['Select Apply to use these settings','Изменения применяются по кнопке'],
+ applyLighting:['Apply','Применить'],
+ pauseLighting:['Pause lighting','Приостановить подсветку'],
+ stopLighting:['Stop lighting','Остановить подсветку'],
+ backToDevices:['Back to devices','К устройствам'],
+ workspaceDevices:['Devices in the workspace','Устройства в пространстве'],
+ allDevices:['All devices and ports','Все устройства и порты'],
+ deviceLayout:['Device layout','Макет устройства'],
+};
+
 export const messageKeys=Object.freeze(keys);
+export function validateLocales(){
+ for(const [locale,entries] of Object.entries(messages)){
+  if(entries.length!==keys.length||entries.some(value=>!value.trim()))throw Error('Incomplete locale: '+locale);
+ }
+}
+
 export function createTranslator(locale){
  const catalog=messages[locale]??messages.en;
  return (key,values={})=>{
   const index=keys.indexOf(key);
-  if(index<0)throw Error('Unknown message key: '+key);
-  return (catalog[index]??messages.en[index]).replace(/\{(\w+)\}/g,(_,name)=>String(values[name]??''));
+  const template=index<0?workspace[key]?.[locale==='ru'?1:0]:catalog[index];
+  if(!template)throw Error('Unknown message key: '+key);
+  return template.replace(/\{(\w+)\}/g,(_,name)=>String(values[name]??''));
  };
 }

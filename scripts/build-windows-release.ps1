@@ -29,6 +29,8 @@ try {
   }
   if ($Phase -in @('All','Prepare')) {
     Invoke-Step npm.cmd @('ci')
+    Invoke-Step node @('node_modules/electron/install.js')
+    if (!(Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe' -PathType Leaf)) { throw 'The packaged Electron binary is missing.' }
     Invoke-Step node @('scripts/bootstrap.mjs')
   }
   if ($Phase -eq 'Tls') {

@@ -38,7 +38,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build curl pkg-config qmake6 qt6-base-dev qt6-tools-dev-tools qt6-tools-dev qt6-5compat-dev qt6-multimedia-dev qt6-svg-dev libusb-1.0-0-dev libhidapi-dev libgl-dev libglib2.0-dev libgtop2-dev libsensors-dev libpulse-dev libopenal-dev libpipewire-0.3-dev xvfb xauth
       - run: npm ci
-      - run: bash scripts/build-linux.sh
+      - name: Fetch and compile Mbed TLS
+        run: bash scripts/build-linux.sh prepare
+      - name: Compile the Linux RGB core
+        run: bash scripts/build-linux.sh core
+      - name: Compile Linux native plugins
+        run: bash scripts/build-linux.sh plugins
+      - name: Build the Linux renderer
+        run: npm run build
       - run: xvfb-run -a node scripts/test-linux-native.mjs
       - name: Package native preview
         env:

@@ -27,9 +27,18 @@ jobs:
         run: |
           if (!(Test-Path 'C:\Program Files\7-Zip\7z.exe')) { choco install 7zip.install --yes --no-progress; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
           if (!(Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) { choco install nsis --yes --no-progress; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
-      - name: Build and verify Windows packages
+      - name: Restore Node, Qt and native inputs
         shell: pwsh
-        run: ./scripts/build-windows-release.ps1 -Distribution artifacts/distribution
+        run: ./scripts/build-windows-release.ps1 -Phase Prepare
+      - name: Compile the Windows RGB core
+        shell: pwsh
+        run: ./scripts/build-windows-release.ps1 -Phase Core
+      - name: Compile Windows plugins and launcher
+        shell: pwsh
+        run: ./scripts/build-windows-release.ps1 -Phase Plugins
+      - name: Package and verify Windows downloads
+        shell: pwsh
+        run: ./scripts/build-windows-release.ps1 -Phase Package -Distribution artifacts/distribution
       - uses: actions/upload-artifact@v4
         with:
           name: rayloom-windows-x64

@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([string]$Distribution='artifacts/distribution')
+param(
+  [string]$Distribution='artifacts/distribution',
+  [ValidateSet('All','Prepare','Core','Plugins','Package')][string]$Phase='All'
+)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 
@@ -19,32 +22,40 @@ try {
   $locked=(Get-Content -Raw docs/sources.lock.json | ConvertFrom-Json).windowsCrt.directory
   if (!(Test-Path -LiteralPath (Join-Path $redist $locked))){throw "The pinned VC runtime is missing from $redist ($locked)."}
   $env:RAYLOOM_VC_REDIST=$redist
-  Invoke-Step npm.cmd @('ci')
-  Invoke-Step node @('scripts/bootstrap.mjs')
-  Invoke-Step $env:ComSpec @('/d','/c','scripts\build-netfx-import.cmd')
-  Invoke-Step $env:ComSpec @('/d','/c','scripts\build-core.cmd')
-  Invoke-Step $env:ComSpec @('/d','/c','scripts\build-effects.cmd')
-  foreach ($plugin in 'e131','hardware-sync','http-hook','scheduler','skin','visual-map'){
-    Invoke-Step $env:ComSpec @('/d','/c',"scripts\build-plugin.cmd $plugin")
+  if ($Phase -in @('All','Prepare')) {
+    Invoke-Step npm.cmd @('ci')
+    Invoke-Step node @('scripts/bootstrap.mjs')
   }
-  & ./scripts/build-launcher.ps1
-  Invoke-Step npm.cmd @('run','build:portable')
-  Invoke-Step npm.cmd @('run','test:portable')
-  & ./scripts/build-installer.ps1
-  Invoke-Step npm.cmd @('run','test:setup-payload')
-  $paths=(& node scripts/release-paths.mjs | ConvertFrom-Json)
-  $destination=(New-Item -ItemType Directory -Force -Path $Distribution).FullName
-  $setup=Join-Path $paths.installer "Rayloom-Setup-$($paths.version).exe"
-  Copy-Item -LiteralPath $setup,($setup+'.sha256') -Destination $destination
-  $portable=Join-Path $destination "Rayloom-$($paths.version)-Windows-x64-portable.zip"
-  Compress-Archive -LiteralPath $paths.portable -DestinationPath $portable -Force
-  $source=(& node scripts/export-public-source.mjs | ConvertFrom-Json).output
-  if ($LASTEXITCODE -ne 0 -or !$source){throw 'Corresponding source export failed.'}
-  $archive=Join-Path $destination "Rayloom-$($paths.version)-src.zip"
-  Compress-Archive -LiteralPath $source -DestinationPath $archive -Force
-  foreach ($file in $portable,$archive){
-    $hash=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
-    [IO.File]::WriteAllText($file+'.sha256',"$hash *$([IO.Path]::GetFileName($file))"+[char]10)
+  if ($Phase -in @('All','Core')) {
+    Invoke-Step $env:ComSpec @('/d','/c','scripts\build-netfx-import.cmd')
+    Invoke-Step $env:ComSpec @('/d','/c','scripts\build-core.cmd')
+  }
+  if ($Phase -in @('All','Plugins')) {
+    Invoke-Step $env:ComSpec @('/d','/c','scripts\build-effects.cmd')
+    foreach ($plugin in 'e131','hardware-sync','http-hook','scheduler','skin','visual-map'){
+      Invoke-Step $env:ComSpec @('/d','/c',"scripts\build-plugin.cmd $plugin")
+    }
+    & ./scripts/build-launcher.ps1
+  }
+  if ($Phase -in @('All','Package')) {
+    Invoke-Step npm.cmd @('run','build:portable')
+    Invoke-Step npm.cmd @('run','test:portable')
+    & ./scripts/build-installer.ps1
+    Invoke-Step npm.cmd @('run','test:setup-payload')
+    $paths=(& node scripts/release-paths.mjs | ConvertFrom-Json)
+    $destination=(New-Item -ItemType Directory -Force -Path $Distribution).FullName
+    $setup=Join-Path $paths.installer "Rayloom-Setup-$($paths.version).exe"
+    Copy-Item -LiteralPath $setup,($setup+'.sha256') -Destination $destination
+    $portable=Join-Path $destination "Rayloom-$($paths.version)-Windows-x64-portable.zip"
+    Compress-Archive -LiteralPath $paths.portable -DestinationPath $portable -Force
+    $source=(& node scripts/export-public-source.mjs | ConvertFrom-Json).output
+    if ($LASTEXITCODE -ne 0 -or !$source){throw 'Corresponding source export failed.'}
+    $archive=Join-Path $destination "Rayloom-$($paths.version)-src.zip"
+    Compress-Archive -LiteralPath $source -DestinationPath $archive -Force
+    foreach ($file in $portable,$archive){
+      $hash=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+      [IO.File]::WriteAllText($file+'.sha256',"$hash *$([IO.Path]::GetFileName($file))"+[char]10)
+    }
   }
 } finally {
   Pop-Location

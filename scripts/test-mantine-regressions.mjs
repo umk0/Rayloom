@@ -33,6 +33,7 @@ async function open(platform, width, pendingFirstRun=false) {
         plugins: [{ id: 'org.openrgb.openrgbhardwaresyncplugin', loaded: true }],
       }),
       studio: async (method, options) => {
+        if(method==='runtime.status')return {ready:true,mode:fixture.mode,settings:{autoStart:false},hardware:{elevated:false}};
         if(method==='first-run.status')return {pending:fixture.firstRun};
         if(method==='first-run.complete'){
           fixture.firstRunChoices.push(options);
@@ -45,6 +46,7 @@ async function open(platform, width, pendingFirstRun=false) {
       },
       effects: async method => method === 'catalog' ? [] : {},
       onUpdateAvailable: () => () => {},
+      update: async () => ({status:'current'}),
       plugin: async id => {
         if (id !== 'hardware-sync') return {};
         if (!fixture.hostAvailable && fixture.mode === 'hardware') {
@@ -202,7 +204,7 @@ try {
 
   const languagePage = await open('win32', 1280);
   await languagePage.locator('.studio-nav').getByRole('button',{name:'Настройки',exact:true}).click();
-  await languagePage.getByRole('textbox',{name:'Язык',exact:true}).click();
+  await languagePage.getByRole('combobox',{name:'Язык',exact:true}).click();
   await languagePage.getByRole('option',{name:'English',exact:true}).click();
   await languagePage.getByRole('heading',{name:'Updates',exact:true}).waitFor();
   await languagePage.reload();

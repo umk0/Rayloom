@@ -43,7 +43,7 @@ function fixture(){
  return {root,write,build,cleanup(){const owned=path.resolve(root),temp=path.resolve(os.tmpdir());if(path.dirname(owned)!==temp||!path.basename(owned).startsWith('rayloom-release-test-'))throw Error('Unsafe test cleanup');fs.rmSync(owned,{recursive:true,force:true});}};
 }
 
-test('empty source and legacy package directories cannot change the installer payload',()=>{
+test('empty source and legacy package directories cannot change the installer payload',{skip:process.platform!=='win32'},()=>{
  const f=fixture();
  try{
   fs.mkdirSync(path.join(f.root,'licenses','native','retired','empty'),{recursive:true});
@@ -60,7 +60,7 @@ test('empty source and legacy package directories cannot change the installer pa
  }finally{f.cleanup();}
 });
 
-test('portable release retains only current and previous; profiles stay outside package',()=>{
+test('portable release retains only current and previous; profiles stay outside package',{skip:process.platform!=='win32'},()=>{
  const f=fixture();try{
   f.write('runtime/user-data/secret.json','private');
   f.write('plugins/effects/release/RayloomEffectsPlugin.dll','upgraded effects');
@@ -91,7 +91,7 @@ test('portable release retains only current and previous; profiles stay outside 
  }finally{f.cleanup();}
 });
 
-test('configured artifact storage isolates portable history by version',()=>{
+test('configured artifact storage isolates portable history by version',{skip:process.platform!=='win32'},()=>{
  const f=fixture();
  try{
   const artifacts=path.join(f.root,'external-artifacts');
@@ -110,7 +110,7 @@ test('configured artifact storage isolates portable history by version',()=>{
  }finally{f.cleanup();}
 });
 
-test('release includes the pinned bundled provider and rejects an altered input',()=>{
+test('release includes the pinned bundled provider and rejects an altered input',{skip:process.platform!=='win32'},()=>{
  const f=fixture();try{
   const library='LibreHardwareMonitorLib.dll',bytes='official sensor test data';
   const crtHash=createHash('sha256').update('verified CRT').digest('hex');
@@ -131,7 +131,7 @@ test('release includes the pinned bundled provider and rejects an altered input'
  }finally{f.cleanup();}
 });
 
-test('app-local CRT is pinned and a failed check preserves the installed release history',()=>{
+test('app-local CRT is pinned and a failed check preserves the installed release history',{skip:process.platform!=='win32'},()=>{
  const f=fixture();
  try{
   f.write('core/release/vc_redist.x64.exe','unused installer');
@@ -147,7 +147,7 @@ test('app-local CRT is pinned and a failed check preserves the installed release
  }finally{f.cleanup();}
 });
 
-test('a changed launcher is published even when every other package file is identical',()=>{
+test('a changed launcher is published even when every other package file is identical',{skip:process.platform!=='win32'},()=>{
  const f=fixture();
  try{
   f.build();
@@ -158,7 +158,7 @@ test('a changed launcher is published even when every other package file is iden
  }finally{f.cleanup();}
 });
 
-test('missing release input and changed published bytes cannot erase current package',()=>{
+test('missing release input and changed published bytes cannot erase current package',{skip:process.platform!=='win32'},()=>{
  const f=fixture();try{
   f.build();
   fs.rmSync(path.join(f.root,'plugins/effects/release/OpenRGBEffectsPlugin.dll'));

@@ -35,7 +35,7 @@ function plan(dataDir,operation='StartOnce',extra=[]) {
   catch(error) {if(error.stdout)return JSON.parse(String(error.stdout));throw error;}
 }
 test('elevated startup CheckOnly is read-only and returns an at-logon Highest local action',{skip:!windows},()=>{
-  const parent=fs.mkdtempSync(path.join(os.tmpdir(),'lumen-startup-check-'));
+  const parent=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'lumen-startup-check-')));
   try {
     const data=path.join(parent,"Данные Rayloom ' %TEMP%");
     const result=plan(data,'Register');
@@ -45,7 +45,9 @@ test('elevated startup CheckOnly is read-only and returns an at-logon Highest lo
     const encoded=result.arguments.match(/-EncodedCommand ([A-Za-z0-9+/=]+)$/)?.[1];
     assert.ok(encoded);
     const action=Buffer.from(encoded,'base64').toString('utf16le');
-    assert.ok(action.includes("'"+data.replaceAll("'","''")+"'"));
+    assert.equal(fs.realpathSync.native(path.dirname(result.dataDir)).toLowerCase(),parent.toLowerCase());
+    assert.equal(path.basename(result.dataDir),path.basename(data));
+    assert.ok(action.includes("'"+result.dataDir.replaceAll("'","''")+"'"));
     assert.ok(action.includes('run-protected-agent.ps1'));
     assert.match(result.protectedLauncher,/Rayloom Runtime\\Rayloom-Agent-[a-f0-9]{24}\\[a-f0-9]{64}\\app[\\/]runtime[\\/]Rayloom-Agent\.exe$/);
     assert.equal(fs.existsSync(data),false);

@@ -1,27 +1,19 @@
-# Подсветка по температуре и нагрузке в Rayloom для Windows
+# Hardware Sync on Windows
 
-**Hardware Sync** нужен, если цвет подсветки должен зависеть, например, от температуры видеокарты или нагрузки на процессор. Для обычных цветов, эффектов и сцен этот компонент можно пропустить.
+Hardware Sync can change lighting based on readings such as GPU temperature and CPU load. Ordinary effects and scenes work independently.
 
-LibreHardwareMonitor входит в комплект Rayloom для Windows. Hardware Sync
-запрашивает показания через отдельный процесс `Rayloom-Sensors.exe` и
-адаптер Rayloom. Интернет и ручное скачивание DLL для первого запуска не нужны.
-[Исходники LibreHardwareMonitor 0.9.6](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6).
+Rayloom includes LibreHardwareMonitor 0.9.6. Hardware Sync reads sensors through `Rayloom-Sensors.exe` and the Rayloom adapter. The Windows package includes the managed dependencies. [LibreHardwareMonitor source and documentation](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6).
 
-## Сначала проверьте, доступны ли датчики
+## Check for a sensor
 
-В **Настройки → Режим оборудования** выберите **Моё оборудование**. Откройте **Расширения → Свет по датчикам**. Если кнопка **Добавить правило** доступна и в списках **Оборудование** и **Датчик** есть нужный источник, переходите к настройке цвета. В виртуальной студии значение 50 % даёт тестовый датчик.
+Select real hardware in Settings, then open Hardware Sync under Extensions. If the device and sensor appear when you add a rule, they are ready to use. Virtual Studio provides a simulated sensor with a 50% reading so you can test the effect.
 
-## Если нужного датчика нет
+Available sensors depend on your hardware, Windows permissions and drivers. Some low-level sensors require elevated access or PawnIO. Rayloom does not install a driver, and you decide whether to approve an elevation request.
 
-Набор датчиков зависит от оборудования, прав и доступных в Windows драйверов.
-Часть низкоуровневых датчиков требует повышенных прав и PawnIO. Rayloom
-не устанавливает драйвер и не запрашивает повышение при первом запуске.
-[Документация LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6).
+## Create a rule
 
-## Настройте цвет
+1. Add a rule and select a device and sensor, such as GPU temperature.
+2. Set color thresholds and choose the lighting zones that should respond.
+3. Enable the rule and save it.
 
-Нажмите **Добавить правило**, выберите оборудование и датчик, например температуру GPU, если она есть в списке. В **Цвет по значению** задайте пороги и цвета. В **Назначение зон** отметьте подсветку, которая должна реагировать. Включите **Запустить правило** и нажмите **Применить и сохранить**.
-
-При обновлении и откате Setup переключает комплект вместе со встроенными
-файлами библиотеки. Если у прежней версии была вручную установлена
-совместимая DLL, она остаётся в каталоге этой версии до отката.
+During an update or rollback, Setup switches the application version and its bundled sensor files together. A compatible library manually installed for an older version remains with that version until it is rotated out.

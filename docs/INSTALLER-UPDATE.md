@@ -1,102 +1,36 @@
-# Установка и обновление Rayloom
+# Installing and updating Rayloom on Windows
 
-Запустите `Rayloom-Setup-X.Y.Z.exe`. Setup устанавливает приложение для
-текущего пользователя и сам открывает Rayloom. При первой установке
-программа находится в `%LOCALAPPDATA%\Programs\Rayloom`, профиль — в
-`%LOCALAPPDATA%\Rayloom`. Для существующей зарегистрированной установки
-Setup проверяет её запись и использует сохранённые пути. Setup создаёт
-ярлык в меню «Пуск» и запись для удаления в Windows.
+Run `Rayloom-Setup-X.Y.Z.exe` after fully exiting Rayloom and its background engine. Setup installs per user, creates a Start menu shortcut and adds Rayloom to Windows Installed Apps. It opens Rayloom after a successful install.
 
-NSIS распаковывает пакет во временный каталог и открывает компактное окно
-Rayloom. Во время работы анимируется цветная полоска логотипа. Тонкий
-индикатор показывает процент загрузки, если известен размер файла, или
-текущую стадию подготовки, установки и запуска. При быстром запуске
-редактор открывается сразу. Время распаковки предшествует появлению окна.
+A fresh installation uses `%LOCALAPPDATA%\Programs\Rayloom` for the application and `%LOCALAPPDATA%\Rayloom` for the profile. Setup reuses the saved paths for an existing registered installation. The setup window follows the first supported preferred Windows language. On a new profile, you can separately choose RGB memory access and startup with Windows.
 
-Окно использует первый поддерживаемый язык из предпочитаемых языков
-Windows. Доступны английский, арабский, индонезийский, испанский, итальянский,
-китайский (упрощённый и традиционный), корейский, немецкий, польский,
-португальский, русский, турецкий, украинский, французский, хинди и японский.
-Для остальных языков используется английский. При системном сокращении
-движения графика остаётся статической.
+## Update from the app
 
-Для подсветки по температуре или нагрузке см. [подключение датчиков Hardware Sync в Windows](HARDWARE-SYNC-WINDOWS.md).
+Open **Settings → Updates**. Rayloom checks published stable releases on GitHub at startup and every six hours. On an installed Windows x64 copy, selecting **Update and restart** downloads the installer, verifies its size and SHA-256, stops the background engine and starts Setup. Portable and other platform copies offer to open the release page.
 
-`shared/install-release.mjs` проверяет manifest и SHA-256 каждого файла,
-хранит `current` и `previous`, выполняет замену через staging и умеет
-откатывать версию. Новая сборка не заменяет работающий движок. Удаление
-по умолчанию оставляет профиль и предлагает удалить его отдельно. Задача
-автозапуска удаляется до удаления программы.
-Установка работает с правами текущего пользователя. При переносе
-повышенной задачи на другой профиль Windows запрашивает UAC только при
-явном включении повышенного доступа в настройках Rayloom. Обычный
-автозапуск для переносимого профиля переносится при подтверждённом
-совпадении существующей записи с исходным профилем.
+Windows Setup keeps the current and previous application versions in separate version directories. It checks the package manifest before switching versions. Profile files, scene layouts and diagnostic logs live outside the version directories. An interrupted download can be retried without stopping the editor or engine.
 
-## Подсветка оперативной памяти
+## Migrate a portable profile or roll back
 
-Для управления RGB по SMBus на Windows нужен драйвер PawnIO. Если он ещё
-отсутствует, установите подписанный выпуск с сайта PawnIO. В Rayloom откройте
-**Настройки → Фоновая работа → Подсветка оперативной памяти** и нажмите
-**Разрешить доступ**, затем подтвердите запрос Windows. При включённом
-автозапуске Rayloom может сохранить доступ для следующих входов в Windows.
-Поддерживаемые модули появятся в **Устройствах** после обнаружения.
-[Официальный установщик PawnIO](https://pawnio.eu/).
-
-В разделе **Техническая диагностика** можно сверить права ядра и количество
-доступных шин. Обнаружение конкретного модуля проверяйте в списке устройств.
-
-## Перенос из переносимой сборки и откат
-
-Закройте редактор и фоновый движок. Для переноса отдельной старой папки
-профиля при первой установке укажите её полным путём. Для отката укажите
-`/ROLLBACK` при запуске Setup той же установленной программы. Команды
-можно выполнить в PowerShell из папки установщика.
+Fully exit the editor and its background engine. On the first installation, pass an absolute path to migrate a separate portable profile. Use `/ROLLBACK` with Setup to restore the previous installed version.
 
 ```powershell
-Start-Process -FilePath .\Rayloom-Setup-X.Y.Z.exe -ArgumentList '/PROFILE="C:\Путь к старому профилю"'
+Start-Process -FilePath .\Rayloom-Setup-X.Y.Z.exe -ArgumentList '/PROFILE="C:\Path to old profile"'
 & .\Rayloom-Setup-X.Y.Z.exe /ROLLBACK
 ```
 
-## Обновление из редактора
+Backup your profile before trying a preview build if it contains scenes you rely on.
 
-Приложение проверяет `Umk0/Rayloom` при запуске и раз в шесть часов. Служба
-обновления ищет установщик и файл его контрольной суммы по версии релиза.
+## Uninstall
 
-```text
-Rayloom-Setup-X.Y.Z.exe
-Rayloom-Setup-X.Y.Z.exe.sha256
-```
+Open **Installed Apps → Rayloom → Uninstall**. Choose **Yes** to remove Rayloom and its startup registration, or **No** to cancel. Scenes, layouts and settings remain in the profile. If Windows requests permission to remove an elevated startup task, review the prompt before accepting.
 
-Тег релиза имеет вид `vX.Y.Z`. Версии сравниваются численно. Если
-стабильного релиза пока нет, проверяются опубликованные предварительные
-релизы. Ссылки на Setup и SHA-256 должны вести на файлы этого тега в
-`umk0/Rayloom`. Регистр владельца и репозитория в ссылке может отличаться.
-По кнопке «Обновить и перезапустить» Rayloom сам скачивает Setup,
-проверяет размер и SHA-256, завершает фоновый движок и запускает установку.
-Setup получает проверенные пути программы и профиля и идентификатор
-открывшей обновление установки. При ошибке загрузки редактор и движок
-продолжают работу. Повторная попытка начинает новую загрузку.
+## RGB memory and hardware sensors
 
-## Сборка и проверка Setup
+Some Windows SMBus controllers require PawnIO and Windows approval. Install PawnIO from its official site if your hardware needs it. In Rayloom, open the background settings, allow RGB memory access and confirm the Windows prompt. Rescan devices to check for supported modules. Technical diagnostics show the runtime's access and detected buses. [Official PawnIO installer](https://pawnio.eu/).
 
-Сначала подготовьте зависимости и соберите ядро, семь DLL и launcher по
-[инструкции из корня исходников](../README.md#сборка). Затем выполните команды.
+For temperature and load-driven effects, see [Hardware Sync on Windows](HARDWARE-SYNC-WINDOWS.md).
 
-```powershell
-npm run build:portable
-if ($LASTEXITCODE -ne 0) { throw 'Portable build failed' }
-.\scripts\build-installer.ps1
-npm run test:setup-payload
-```
+## Build and verification
 
-Файлы Setup и SHA-256 появятся в `artifacts/installer/`. Проверка распакует
-установщик во временный каталог, сверит вложенный пакет и интерфейс Setup
-с исходным комплектом и проверит наличие деинсталлятора.
-Графическую установку, UAC и интеграцию с меню «Пуск» проверяют отдельно.
-
-Проверка профиля и транзакции: `node --test tests/install-release.test.mjs
-tests/update-service.test.mjs`. Запуск Setup с реальным оборудованием и
-реальная миграция повышенной задачи из старой переносимой версии требуют
-отдельной приёмки перед публичным релизом. Порядок упаковки исходников и файлы
-для GitHub перечислены в [комплекте выпуска](RELEASE-PACKAGE.md#файлы-для-github).
+Follow the [contributor guide](../CONTRIBUTING.md) to build the installer. The [release guide](RELEASING.md) documents the asset names and checksum contract. The CI package check verifies the embedded manifest, installer interface and presence of the uninstaller. Check clean installation, upgrade, uninstallation and rollback on a Windows machine before publishing a release.

@@ -1,57 +1,18 @@
-# Публичные исходники Rayloom
+# Source control
 
-13 ноября 2026 создан публичный [репозиторий Umk0/Rayloom](https://github.com/umk0/Rayloom).
-В `main` опубликован исходный снимок Electron/React, ядра OpenRGB с изменениями
-Rayloom, семи встроенных плагинов, SDK, тестов и сборочных скриптов. Базовые
-upstream URL и commit ID записаны в `sources.lock.json`; лицензии включены.
+[umk0/Rayloom](https://github.com/umk0/Rayloom) contains the Electron and React app, the Rayloom fork of the OpenRGB core, seven built-in plugins, an SDK, tests and build scripts. The public monorepo starts from a source snapshot. It retains upstream license notices and source references in [the lock file](sources.lock.json).
 
-Рабочая папка разработчика пока содержит восемь вложенных checkout и не
-является самим Git checkout нового монорепозитория. Публикуемый снимок
-собирается скриптом `scripts/export-public-source.mjs` в
-`artifacts/source/Rayloom`. Скрипт исключает `.git`, профили, ключи,
-промежуточные файлы Qt и бинарные сборки. Перед публикацией проведён поиск
-персональных путей и типовых секретов. Прямой `git add .` в родительском
-рабочем каталоге запрещён: там находятся другие проекты пользователя.
+## Repository layout
 
-## Осталось до бинарного релиза
+| Directory | Purpose |
+| --- | --- |
+| `src/` | Editor UI, including the Mantine renderer |
+| `desktop/` | Electron entry points, the lighting agent and update service |
+| `core/`, `plugins/` | Native RGB core, device support and built-in extensions |
+| `shared/`, `sdk/` | Shared contracts and extension examples |
+| `scripts/`, `tests/` | Build and verification entry points |
+| `site/` | GitHub Pages project site |
 
-26 ноября выявлено, что исключение бинарных файлов при экспорте убирало
-в том числе входные библиотеки компоновщика. Bootstrap теперь восстанавливает
-десять файлов Windows x64 из точных коммитов ядра и Hardware Sync. Их хеши
-проверены по Git-объектам и повторной загрузкой в пустой каталог.
-Сборка интерфейса из свежей установки npm воспроизвела все 144 файла.
-E1.31 Receiver отдельно собран из публичного коммита и проверен с ядром
-на виртуальном устройстве. Для Windows x64 Mbed TLS теперь собирается из
-официального архива 3.6.8, закреплённого по SHA-256. Bootstrap скачивает архив,
-а `build-core.cmd` собирает и проверяет три статические библиотеки.
-Изменения подготовки сборки пока в рабочей копии.
+The corresponding source exporter lists the source directories explicitly and omits local profiles, tooling, build artifacts and local Git metadata. Run `node scripts/export-public-source.mjs --dry-run` to validate it. Run the exporter without `--dry-run` to create the source tree used for the release archive.
 
-Версия каждого нативного компонента определяется тегом и числом коммитов
-после него в `sources.lock.json`. При смене upstream-коммита обновите эти поля
-и дату коммита по его истории Git. Поле `snapshotDate` задаёт дату снимка и
-по умолчанию метку времени встроенных ресурсов Qt в Windows-сборке. qmake
-читает тот же lock в checkout и в архиве. После сборки упакованные версии и
-коммиты можно проверить командой `npm run test:native-metadata`.
-
-1. Подготовить соответствующий пакету снимок и воспроизвести полную сборку
-   ядра, семи DLL, интерфейса и установщика из него на чистой Windows.
-2. Проверить лицензии всех vendored зависимостей и финальный список файлов.
-   В комплекте 27 ноября шесть DLL Visual C++ Runtime 14.44.35211.0
-   побайтно совпали с `VC/Redist`, а `dxcompiler.dll` и `dxil.dll`
-   версии 1.8.2502.11 рядом с ядром совпали с `Windows Kits/10/Redist/D3D/x64`.
-   Условия распространения относятся к лицензии сборочной среды. Для
-   подготовки публичной сборки используйте применимые условия Visual Studio
-   и Windows SDK. [Условия Build Tools 2022](https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/) ·
-   [Список Visual C++ REDIST](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution#visual-c-runtime-files) ·
-   [Список Windows SDK REDIST](https://learn.microsoft.com/en-us/legal/windows-sdk/redist#binaries).
-3. Провести ручную установку Electron Setup, перенос существующего профиля и
-   повышенной задачи Windows, обновление и откат. До этой проверки выпуск
-   бинарного релиза на GitHub преждевременен.
-4. Сверить содержимое архива с каталогом экспорта и открыть локальные ссылки
-   в README и руководствах из архива. Экспорт включает инструкции фоновой
-   работы и хранения сборок. Ссылки на локальные отчёты остаются в рабочей
-   документации. [Команды упаковки](RELEASE-PACKAGE.md#файлы-для-github).
-
-Вложенные checkout сохраняют свою upstream-историю локально; первый коммит
-публичного монорепозитория — полный снимок источников, а не импорт всей
-истории каждого upstream-проекта.
+When updating native dependencies, record the upstream commit, tag and asset hashes in the lock file and keep the corresponding notices. The snapshot date sets the default native resource build timestamp. Run `npm run test:native-metadata` after building the Windows package to compare the bundled plugin metadata with the lock.

@@ -4,10 +4,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {connectRuntime} from '../desktop/runtime-client.mjs';
+import {pathToFileURL} from 'node:url';
 
 assert.equal(process.platform, 'linux');
-const root=process.cwd();
+const root=path.resolve(process.argv[2]??process.cwd());
+const {connectRuntime}=await import(pathToFileURL(path.join(root,'desktop','runtime-client.mjs')).href);
 const profile=await fs.mkdtemp(path.join(os.tmpdir(), 'rayloom-linux-smoke-'));
 const descriptor=path.join(profile,'runtime.json');
 let client;

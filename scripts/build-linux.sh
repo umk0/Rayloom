@@ -16,6 +16,8 @@ read -r tls_version tls_url tls_sha < <(node -p "(({version,url,sha256})=>[versi
 tls_source="$work/mbedtls-$tls_version"
 
 if [[ "$phase" == all || "$phase" == prepare ]]; then
+  node node_modules/electron/install.js
+  test -x node_modules/electron/dist/electron
   archive="$work/mbedtls-$tls_version.tar.bz2"
   if [ ! -f "$archive" ]; then
     curl --fail --location --connect-timeout 20 --max-time 240 --retry 3 "$tls_url" --output "$archive.partial"

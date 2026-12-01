@@ -38,7 +38,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build curl pkg-config qmake6 qt6-base-dev qt6-tools-dev-tools qt6-tools-dev qt6-5compat-dev qt6-multimedia-dev qt6-svg-dev libusb-1.0-0-dev libhidapi-dev libgl-dev libglib2.0-dev libgtop2-dev libsensors-dev libpulse-dev libopenal-dev libpipewire-0.3-dev xvfb xauth
       - run: npm ci
-      - name: Fetch and compile Mbed TLS
+      - name: Restore Electron and compile Mbed TLS
         run: bash scripts/build-linux.sh prepare
       - name: Compile the Linux RGB core
         run: bash scripts/build-linux.sh core
@@ -51,6 +51,20 @@ jobs:
         env:
           RAYLOOM_ARCH: ${{ matrix.arch }}
         run: bash scripts/package-linux.sh "$RAYLOOM_ARCH"
+      - name: Verify the packaged Linux runtime
+        env:
+          RAYLOOM_ARCH: ${{ matrix.arch }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          archive="artifacts/distribution/Rayloom-$version-Linux-$RAYLOOM_ARCH-preview.tar.gz"
+          (cd artifacts/distribution && sha256sum --check "$(basename "$archive").sha256")
+          extracted=$(mktemp -d)
+          trap 'rm -rf -- "$extracted"' EXIT
+          tar -xzf "$archive" -C "$extracted"
+          expected=$(node -p 'require("electron/package.json").version')
+          actual=$(ELECTRON_RUN_AS_NODE=1 "$extracted/Rayloom/electron/electron" -p 'process.versions.electron')
+          test "$actual" = "$expected"
+          xvfb-run -a node scripts/test-linux-native.mjs "$extracted/Rayloom"
       - uses: actions/upload-artifact@v4
         with:
           name: rayloom-linux-${{ matrix.arch }}-preview

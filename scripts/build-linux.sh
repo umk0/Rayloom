@@ -29,6 +29,10 @@ if [[ "$phase" == all || "$phase" == prepare ]]; then
 fi
 
 if [[ "$phase" == all || "$phase" == core ]]; then
+  if [ ! -r core/qt/resources.qrc ]; then
+    echo 'Missing tracked Qt resource: core/qt/resources.qrc' >&2
+    exit 1
+  fi
   test -f "$work/tls/library/libmbedtls.a"
   mkdir -p "$work/core" "$root/core/release"
   (

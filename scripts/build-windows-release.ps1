@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
   [string]$Distribution='artifacts/distribution',
-  [ValidateSet('All','Prepare','Core','Plugins','Package')][string]$Phase='All'
+  [ValidateSet('All','Prepare','Tls','Core','Plugins','Package')][string]$Phase='All'
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
@@ -19,14 +19,23 @@ try {
   if (!$visualStudio){throw 'Visual Studio 2022 with the C++ x64 workload is required.'}
   $env:RAYLOOM_VS_ROOT=$visualStudio.Trim()
   $redist=Join-Path $env:RAYLOOM_VS_ROOT 'VC\Redist\MSVC'
-  $locked=(Get-Content -Raw docs/sources.lock.json | ConvertFrom-Json).windowsCrt.directory
+  $sources=Get-Content -Raw docs/sources.lock.json | ConvertFrom-Json
+  $locked=$sources.windowsCrt.directory
   if (!(Test-Path -LiteralPath (Join-Path $redist $locked))){throw "The pinned VC runtime is missing from $redist ($locked)."}
   $env:RAYLOOM_VC_REDIST=$redist
+  if (!$env:SOURCE_DATE_EPOCH) {
+    $env:SOURCE_DATE_EPOCH=Invoke-Step node @('-p',"Date.parse(require('./docs/sources.lock.json').snapshotDate) / 1000")
+    if ($env:SOURCE_DATE_EPOCH -notmatch '^\d+$') { throw 'The source snapshot date is invalid.' }
+  }
   if ($Phase -in @('All','Prepare')) {
     Invoke-Step npm.cmd @('ci')
     Invoke-Step node @('scripts/bootstrap.mjs')
   }
+  if ($Phase -eq 'Tls') {
+    Invoke-Step $env:ComSpec @('/d','/c','scripts\build-core.cmd --tls-only')
+  }
   if ($Phase -in @('All','Core')) {
+    if (!(Test-Path -LiteralPath 'core/qt/resources.qrc' -PathType Leaf)) { throw 'Missing tracked Qt resource: core/qt/resources.qrc' }
     Invoke-Step $env:ComSpec @('/d','/c','scripts\build-netfx-import.cmd')
     Invoke-Step $env:ComSpec @('/d','/c','scripts\build-core.cmd')
   }

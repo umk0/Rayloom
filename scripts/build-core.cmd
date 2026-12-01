@@ -6,6 +6,7 @@ call "%~dp0native-build-env.cmd"
 if errorlevel 1 exit /b %errorlevel%
 node scripts\build-mbedtls.mjs
 if errorlevel 1 exit /b %errorlevel%
+if /I "%~1"=="--tls-only" exit /b 0
 cd /d "%LUMEN_ROOT%\core"
 if /I "%~1"=="--incremental" goto compile
 qmake OpenRGB.pro CONFIG-=debug_and_release CONFIG+=release

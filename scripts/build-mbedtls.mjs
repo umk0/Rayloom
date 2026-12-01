@@ -28,13 +28,15 @@ const versionTools = path.join(process.env.VSINSTALLDIR, 'Common7', 'IDE', 'Comm
 const cmake = path.join(versionTools, 'CMake', 'bin', 'cmake.exe');
 const ninja = path.join(versionTools, 'Ninja', 'ninja.exe');
 assert.ok([cmake, ninja].every(file => fs.existsSync(file)), 'Install the C++ CMake tools component of Visual Studio 2022 Build Tools.');
+console.log(`${release}: checking archive and native tool versions.`);
+const versionOptions = {encoding: 'utf8', timeout: 30000};
 const inputs = {
   archive: source.sha256,
   script: hashFile(import.meta.filename),
   msvc: process.env.VCToolsVersion,
   windowsSdk: process.env.WindowsSDKVersion,
-  cmake: execFileSync(cmake, ['--version'], {encoding: 'utf8'}).split(/\r?\n/)[0],
-  ninja: execFileSync(ninja, ['--version'], {encoding: 'utf8'}).trim(),
+  cmake: execFileSync(cmake, ['--version'], versionOptions).split(/\r?\n/)[0],
+  ninja: execFileSync(ninja, ['--version'], versionOptions).trim(),
 };
 const manifest = path.join(destination, 'build.json');
 if (fs.existsSync(manifest)) {
@@ -51,15 +53,20 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'rayloom-mbedtls-'));
 fs.mkdirSync(path.dirname(destination), {recursive: true});
 const stage = fs.mkdtempSync(path.join(path.dirname(destination), '.mbedtls-'));
 try {
-  execFileSync('tar.exe', ['-xf', archive, '-C', work], {stdio: 'inherit'});
+  console.log(`${release}: extracting the verified source archive.`);
+  const tar = path.join(process.env.SystemRoot, 'System32', 'tar.exe');
+  execFileSync(tar, ['-xf', archive, '-C', work], {stdio: ['ignore', 'inherit', 'inherit'], timeout: 120000});
   const tree = path.join(work, release);
   // Keep the temporary checkout path out of __FILE__ and compiler metadata.
   const compilerFlags = `/Brepro /d1trimfile:"${work}"`;
+  console.log(`${release}: configuring the static libraries with CMake.`);
+  const buildOptions = {stdio: ['ignore', 'inherit', 'inherit'], timeout: 300000};
   execFileSync(cmake, ['-S', tree, '-B', tree, '-G', 'Ninja', `-DCMAKE_MAKE_PROGRAM=${ninja}`,
     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_TRY_COMPILE_CONFIGURATION=Release', `-DCMAKE_C_FLAGS=${compilerFlags}`,
     '-DENABLE_PROGRAMS=OFF', '-DENABLE_TESTING=OFF', '-DUSE_STATIC_MBEDTLS_LIBRARY=ON',
-    '-DUSE_SHARED_MBEDTLS_LIBRARY=OFF'], {stdio: 'inherit'});
-  execFileSync(cmake, ['--build', tree, '--target', 'mbedtls', '--parallel', '4'], {stdio: 'inherit'});
+    '-DUSE_SHARED_MBEDTLS_LIBRARY=OFF'], buildOptions);
+  console.log(`${release}: compiling the static libraries.`);
+  execFileSync(cmake, ['--build', tree, '--target', 'mbedtls', '--parallel', '4'], buildOptions);
   fs.cpSync(path.join(tree, 'include'), path.join(stage, 'include'), {recursive: true});
   fs.mkdirSync(path.join(stage, 'lib'));
   for (const lib of libraries) fs.copyFileSync(path.join(tree, 'library', lib), path.join(stage, 'lib', lib));

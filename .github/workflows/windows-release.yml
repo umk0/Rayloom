@@ -30,6 +30,10 @@ jobs:
       - name: Restore Node, Qt and native inputs
         shell: pwsh
         run: ./scripts/build-windows-release.ps1 -Phase Prepare
+      - name: Compile static Mbed TLS
+        timeout-minutes: 12
+        shell: pwsh
+        run: ./scripts/build-windows-release.ps1 -Phase Tls
       - name: Compile the Windows RGB core
         shell: pwsh
         run: ./scripts/build-windows-release.ps1 -Phase Core

@@ -1,8 +1,7 @@
 name: Windows x64 release build
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -48,3 +47,4 @@ jobs:
           name: rayloom-windows-x64
           path: artifacts/distribution/*
           if-no-files-found: error
+          retention-days: 30

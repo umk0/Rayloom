@@ -1,13 +1,15 @@
 # Releasing Rayloom
 
-The Windows workflow supports manual builds and version tags. It archives the installer, its SHA-256 sidecar, a portable ZIP and corresponding source in CI. The workflow has read-only repository access. Create a draft on GitHub and attach the verified artifacts after checking a clean install, upgrade, rollback, uninstall and real devices.
+GitHub Actions builds and verifies Rayloom release packages. Run **Rayloom release packages** from the Actions tab to test a branch. The Windows x64 installer, portable ZIP, corresponding source and experimental Linux x64 and ARM64 packages are available from the run for 30 days.
+
+Push a version tag to build the same packages and attach them to a draft under GitHub Releases. The collected files are checked against their SHA-256 sidecars. Review the draft, test installation, upgrade, rollback, uninstall and real devices, then publish it from GitHub. Published releases keep their downloads beyond the Actions artifact expiration date.
 
 ## Update contract
 
 - Match the tag `vMAJOR.MINOR.PATCH` to the version in `package.json` and `package-lock.json`.
-- Attach `Rayloom-Setup-MAJOR.MINOR.PATCH.exe` and `Rayloom-Setup-MAJOR.MINOR.PATCH.exe.sha256`. Keep both files together and publish the same bytes tested in CI.
-- The stable channel offers published stable releases. A draft or a prerelease is useful for review and manual testing.
-- Attach the portable package, its checksum and the corresponding source archive with licenses for published binaries.
+- Ship the installer and its SHA-256 sidecar together. Publish the exact files tested in CI.
+- The stable channel offers published stable releases. Use a draft or prerelease for review and manual testing.
+- Keep the portable package, checksum and corresponding source archive with licenses for published binaries.
 
 ## GitHub Pages
 

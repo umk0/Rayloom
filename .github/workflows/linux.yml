@@ -1,9 +1,9 @@
 name: Linux experimental build
 on:
   workflow_dispatch:
+  workflow_call:
   push:
     branches: [main]
-    tags: ['v*']
     paths: ['core/**', 'plugins/**', 'desktop/**', 'shared/**', 'scripts/*linux*', '.github/workflows/linux.yml']
   pull_request:
     paths: ['core/**', 'plugins/**', 'desktop/**', 'shared/**', 'scripts/*linux*', '.github/workflows/linux.yml']
@@ -70,3 +70,4 @@ jobs:
           name: rayloom-linux-${{ matrix.arch }}-preview
           path: artifacts/distribution/Rayloom-*-Linux-*.tar.gz*
           if-no-files-found: error
+          retention-days: 30

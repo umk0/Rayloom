@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as layouts from '../shared/device-layouts.mjs';
+import {createTranslator} from '../shared/locale.mjs';
 
 const source=ts.transpileModule(readFileSync(new URL('../src/mantine/DeviceLayoutDialog.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const initial=()=>[{led:7,x:0,y:0,z:2},{led:2,x:10,y:0,z:3},{led:19,x:20,y:0,z:4}];
@@ -30,7 +31,7 @@ function harness({onApply=async()=>{},onSaveTemplate=async()=>{},onIdentify=asyn
   useEffect(effect,deps){const i=cursor++,old=slots[i];if(!old||deps.some((value,j)=>!Object.is(value,old.deps[j])))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:effect()};});}
  };
  const ui=new Proxy({Accordion:{Item:'Accordion.Item',Control:'Accordion.Control',Panel:'Accordion.Panel'},Tabs:{List:'Tabs.List',Tab:'Tabs.Tab',Panel:'Tabs.Panel'},ScrollArea:{Autosize:'ScrollArea.Autosize'}},{get:(target,key)=>target[key]??String(key)}),jsx=(type,props)=>({type,props});
- const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':ui,'lucide-react':ui,'./DeviceLayoutEditor':{DeviceLayoutEditor:'DeviceLayoutEditor'},'../../shared/device-layouts.mjs':layouts,'./device-layout-dialog.css':{}};
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':ui,'lucide-react':ui,'./DeviceLayoutEditor':{DeviceLayoutEditor:'DeviceLayoutEditor'},'./useLocale':{useTranslations:()=>createTranslator('ru')},'../../shared/device-layouts.mjs':layouts,'./device-layout-dialog.css':{}};
  const exports={};vm.runInNewContext(source,{exports,require:name=>{if(!(name in modules))throw Error('Unexpected import '+name);return modules[name];},Set,Map,console,window:{rayloom:{studio:async method=>{assert.equal(method,'catalog');calls.catalog++;return catalog();}}}});
  const render=()=>{let tree,count=0;do{cursor=0;changed=false;effects=[];tree=exports.DeviceLayoutDialog({component:current,busy,templates,onApply:(...args)=>{calls.apply.push(args);return onApply(...args);},onSaveTemplate:(...args)=>{calls.save.push(args);return onSaveTemplate(...args);},onIdentify:led=>{calls.identify.push(led);return onIdentify(led);},onClose:()=>{calls.close++;}});effects.splice(0).forEach(effect=>effect());}while(changed&&++count<10);assert(count<10,'effects converge');return tree;};
  const edit=()=>editor(render()).props.onChange(initial().map(point=>({...point,y:point.led+12})));

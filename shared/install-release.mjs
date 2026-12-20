@@ -2,9 +2,10 @@
 // Per-user release transaction. Data lives outside the versioned application.
 import fs from 'node:fs';
 import path from 'node:path';
-import {randomUUID,createHash} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import {verifyPackage} from './portable-release.mjs';
 import {providerRelativePath,providerStatus,installProvider} from './sensor-provider.mjs';
+import {isProfileExport,stageProfileFiles} from './profile-transfer.mjs';
 
 const marker='rayloom-install.json',profileMarker='.rayloom-profile.json';
 const owned=new Set(['current','previous','.next','.retired','.swap']);
@@ -87,39 +88,22 @@ function hasRayloomProfile(data){
  }
  return false;
 }
-const profileEntries=['app-settings.json','scene.json','playback-hardware.json','playback-virtual.json','hardware','virtual','scenes','presets','native','native-hardware','native-virtual'];
-function transientProfileEntry(relative){
- const parts=relative.split(path.sep).map(part=>part.toLowerCase());
- if(!['native','native-hardware','native-virtual'].includes(parts[0]))return false;
- if(parts.includes('logs')||parts.includes('cache'))return true;
- const name=parts.at(-1);
- return name==='core.log'||(parts[1]==='plugins'&&/\.(?:dll|exe|so|dylib)$/i.test(name));
-}
 function copyProfile(source,data,id){
  if(!source)return false;
  source=directory(source,'Source profile');
  if(source===data||inside(source,data)||inside(data,source))throw Error('Profile source and destination overlap');
- if(!exists(path.join(source,'hardware','studio','layout.json')))throw Error('Source has no hardware layout');
+ const exported=isProfileExport(source);
+ if(!exported&&!exists(path.join(source,'hardware','studio','layout.json')))throw Error('Source has no hardware layout');
  ensureStopped(source);
  if(exists(data)&&fs.readdirSync(data).length)throw Error('Selected data directory is not empty');
  const stage=data+'.rayloom-next-'+randomUUID();
  if(exists(stage))throw Error('Profile stage already exists');
  fs.mkdirSync(stage,{recursive:true});let moved=false;
  try{
-  let count=0,total=0;
-  const transfer=(relative)=>{
-   if(transientProfileEntry(relative))return;
-   const input=path.join(source,relative);if(!exists(input))return;
-   const stat=fs.lstatSync(input);if(stat.isSymbolicLink())throw Error('Profile contains a link: '+relative);
-   if(stat.isDirectory()){for(const name of fs.readdirSync(input))transfer(path.join(relative,name));return;}
-   if(!stat.isFile()||stat.size>20*1024*1024||++count>10000||(total+=stat.size)>512*1024*1024)throw Error('Profile exceeds migration limits');
-   const bytes=fs.readFileSync(input),target=path.join(stage,relative);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,bytes,{flag:'wx'});
-   if(createHash('sha256').update(fs.readFileSync(target)).digest('hex')!==createHash('sha256').update(bytes).digest('hex'))throw Error('Profile copy mismatch');
-  };
-  for(const entry of profileEntries)transfer(entry);
-  const settings=path.join(stage,'app-settings.json');
-  if(exists(settings)){const value=JSON.parse(fs.readFileSync(settings,'utf8'));writeAtomic(settings,JSON.stringify({...value,autoStart:false,elevatedStartup:false,startupTaskName:null},null,2));}
-  fs.writeFileSync(path.join(stage,profileMarker),JSON.stringify({schemaVersion:1,product:'Rayloom',installId:id,source,createdAt:new Date().toISOString()})+'\n',{flag:'wx'});
+  if(!stageProfileFiles(source,stage))throw Error('There are no saved Rayloom settings to import');
+  const state={schemaVersion:1,product:'Rayloom',installId:id,createdAt:new Date().toISOString()};
+  if(!exported)state.source=source;
+  fs.writeFileSync(path.join(stage,profileMarker),JSON.stringify(state)+'\n',{flag:'wx'});
   if(exists(data)){if(fs.readdirSync(data).length)throw Error('Selected data directory changed during migration');fs.rmdirSync(data);}
   fs.renameSync(stage,data);moved=true;return true;
  }finally{if(!moved&&exists(stage)){assertOwnedTree(stage);fs.rmSync(stage,{recursive:true});}}

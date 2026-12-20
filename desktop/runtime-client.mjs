@@ -12,14 +12,20 @@ export function nodeExecutable(root){
   : [explicit,process.execPath,...(process.env.PATH??'').split(path.delimiter).filter(path.isAbsolute).map(dir=>path.join(dir,'node'))];
  const file=choices.find(p=>p&&fs.existsSync(p)&&!path.basename(p).toLowerCase().includes('electron'));if(!file)throw Error('Не найден Node runtime для фонового движка. Выполните scripts/build-launcher.ps1.');return file;
 }
-export async function connectRuntime(root,dataDir,mode,{launch=true,previousPid}={}){
+export async function connectRuntime(root,dataDir,mode,{launch=true,previousPid,requireApproved=false,ordinaryOnly=false}={}){
  const descriptorFile=path.join(dataDir,'runtime.json');
- const attempt=async()=>{try{const d=JSON.parse(fs.readFileSync(descriptorFile,'utf8'));if(previousPid&&d.pid===previousPid)return null;return await new RuntimeConnection().connect(d);}catch{return null;}};
+ const attempt=async()=>{let candidate;try{
+  const d=JSON.parse(fs.readFileSync(descriptorFile,'utf8'));if(previousPid&&d.pid===previousPid)return null;
+  candidate=await new RuntimeConnection().connect(d);
+  if(requireApproved&&!(await candidate.call('hello',{},2500)).protectedRuntime){candidate.close();return null;}
+  return candidate;
+ }catch{candidate?.close();return null;}};
  let client=await attempt();if(client||!launch){if(!client)throw Error('Фоновый движок не запущен');return client;}
+ const waitForOwner=async()=>{const deadline=Date.now()+20000;while(Date.now()<deadline){const owner=await attempt();if(owner)return owner;await delay(100);}return null;};
  fs.mkdirSync(dataDir,{recursive:true});let settings={};try{settings=JSON.parse(fs.readFileSync(path.join(dataDir,'app-settings.json'),'utf8'));}catch{}
  const system=process.platform==='win32'?path.join(process.env.WINDIR,'System32'):null;
  let approvedTask=null;
- if(system&&mode==='hardware'&&settings.autoStart&&settings.elevatedStartup){
+ if(system&&!ordinaryOnly&&mode==='hardware'&&settings.autoStart&&settings.elevatedStartup){
   const powershell=path.join(system,'WindowsPowerShell/v1.0/powershell.exe');
   const script=path.join(root,'scripts/check-protected-startup.ps1');
   try{
@@ -32,9 +38,13 @@ export async function connectRuntime(root,dataDir,mode,{launch=true,previousPid}
   }
  }
  if(approvedTask){
-  try{await promisify(execFile)(path.join(system,'schtasks.exe'),['/Run','/TN',approvedTask],{windowsHide:true,timeout:10000});}
-  catch{throw Error('Не удалось запустить настроенную задачу Rayloom. Проверьте автозапуск Windows или запустите фоновый агент с правами администратора.');}
- }else if(process.platform==='win32'){
+  try{
+   await promisify(execFile)(path.join(system,'schtasks.exe'),['/Run','/TN',approvedTask],{windowsHide:true,timeout:10000});
+   client=await waitForOwner();if(client)return client;
+  }catch(error){console.warn('Rayloom Windows startup:',error.message);}
+ }
+ if(requireApproved)throw Error('Не удалось запустить Rayloom с доступом к RGB-памяти. Проверьте задачу входа Windows.');
+ if(process.platform==='win32'){
   // Electron on Windows retains its process while a directly spawned Node
   // child lives. The short-lived bootstrap releases that parent relationship.
   const launcher=path.join(root,'runtime','Rayloom-Agent.exe');
@@ -49,7 +59,8 @@ export async function connectRuntime(root,dataDir,mode,{launch=true,previousPid}
   const log=fs.openSync(path.join(dataDir,'agent.log'),'a');
   try{const child=spawn(nodeExecutable(root),[path.join(root,'desktop/runtime-agent.mjs'),'--data',dataDir,'--mode',mode],{cwd:root,windowsHide:true,detached:true,stdio:['ignore',log,log],env:{...process.env,ELECTRON_RUN_AS_NODE:undefined}});child.on('error',()=>{});child.unref();}finally{fs.closeSync(log);}
  }
- const deadline=Date.now()+20000;while(Date.now()<deadline){client=await attempt();if(client)return client;await delay(100);}throw Error('Не удалось запустить фоновый движок. Подробности: '+path.join(dataDir,'agent.log'));
+ client=await waitForOwner();if(client)return client;
+ throw Error('Не удалось запустить фоновый движок. Подробности: '+path.join(dataDir,'agent.log'));
 }
 
 // CanvasRuntime needs synchronous ownership checks. Commands update this cache

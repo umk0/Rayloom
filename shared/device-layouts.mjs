@@ -7,6 +7,7 @@ const targetPoints=target=>Array.isArray(target)?target:target?.points;
 const validCount=count=>Number.isInteger(count)&&count>=1&&count<=4096;
 
 /** Validated copies only: coordinates are geometry; led is immutable wiring identity. */
+/** @returns {import('../src/studio-types.ts').Point[]} */
 export function validateLayoutPoints(points){
   if(!Array.isArray(points)||!validCount(points.length))throw Error('В макете должно быть от 1 до 4096 светодиодов.');
   const seen=new Set();
@@ -28,6 +29,10 @@ export function validateDeviceLayoutPoints(points,target){
 const geometryOptions=options=>{
   if(!object(options))throw Error('Некорректные настройки формы.');
   const result={columns:options.columns??8,spacing:options.spacing??10,radius:options.radius??50,reverse:options.reverse??false,serpentine:options.serpentine??true};
+  if(options.startAngle!==undefined){
+    if(!Number.isFinite(options.startAngle))throw Error('layout.geometry.firstAngle');
+    result.startAngle=options.startAngle%360;
+  }
   if(!Number.isInteger(result.columns)||result.columns<1||result.columns>128)throw Error('Укажите от 1 до 128 столбцов.');
   for(const field of ['spacing','radius'])if(!Number.isFinite(result[field])||result[field]<=0||result[field]>100000)throw Error('Шаг и радиус должны быть положительными числами до 100000.');
   if(typeof result.reverse!=='boolean'||typeof result.serpentine!=='boolean')throw Error('Некорректное направление LED.');
@@ -74,6 +79,92 @@ export function generateLayoutPoints(kind,target,options={}){
   return remapTemplatePoints({kind:kinds[kind],count:points.length,...geometryOptions(options)},points);
 }
 
+function ledCenter(points){
+  const sum=points.reduce((total,point)=>({x:total.x+point.x,y:total.y+point.y}),{x:0,y:0});
+  return {x:sum.x/points.length,y:sum.y/points.length};
+}
+
+function ledRingOrientation(points){
+  if(points.length<2)return null;
+  const first=points.reduce((lowest,point)=>point.led<lowest.led?point:lowest);
+  const center=ledCenter(points);
+  const dx=first.x-center.x,dy=first.y-center.y;
+  if(Math.hypot(dx,dy)<1e-8)return null;
+  return {center,angle:Math.atan2(dx,-dy)*180/Math.PI};
+}
+
+export function ledRingStartAngle(points){
+  const angle=ledRingOrientation(points)?.angle??0;
+  return ((angle%360)+360)%360;
+}
+
+export function canRotateLedRing(points){return ledRingOrientation(points)!==null;}
+
+export function rotateLedRing(points,startAngle){
+  const validated=validateLayoutPoints(points),orientation=ledRingOrientation(validated);
+  if(!orientation||!Number.isFinite(startAngle))throw Error('layout.geometry.ringRotationUnavailable');
+  return rotateAroundCenter(validated,startAngle-orientation.angle,orientation.center);
+}
+
+export function rotateLedPositions(points,degrees){
+  const validated=validateLayoutPoints(points);
+  return rotateAroundCenter(validated,degrees,ledCenter(validated));
+}
+
+function rotateAroundCenter(validated,degrees,center){
+  degrees%=360;
+  if(Math.min(Math.abs(degrees),360-Math.abs(degrees))<1e-8)return validated;
+  const delta=degrees*Math.PI/180,cos=Math.cos(delta),sin=Math.sin(delta);
+  return validateLayoutPoints(validated.map(point=>{
+    const x=point.x-center.x,y=point.y-center.y;
+    return {...point,x:center.x+x*cos-y*sin,y:center.y+x*sin+y*cos};
+  }));
+}
+
+/** Lay out existing LED addresses along a drawn route, ordered by wiring. */
+export function placePointsOnRoute(target,route,{closed=false,reverse=false}={}){
+  const points=validateLayoutPoints(targetPoints(target));
+  if(!Array.isArray(route)||route.length<(closed?3:2)||route.length>64||route.some(point=>![point?.x,point?.y].every(value=>Number.isFinite(value)&&Math.abs(value)<=100000)))throw Error('layout.route.invalid');
+  const ends=closed?[...route,route[0]]:route;
+  const edges=[];let total=0;
+  for(let i=1;i<ends.length;i++){
+    const from=ends[i-1],to=ends[i],length=Math.hypot(to.x-from.x,to.y-from.y);
+    if(length){edges.push({from,to,start:total,length});total+=length;}
+  }
+  if(!total)throw Error('layout.route.invalid');
+  const ordered=[...points].sort((a,b)=>a.led-b.led);
+  if(reverse)ordered.reverse();
+  let segment=0;
+  const mapped=new Map(ordered.map((point,index)=>{
+    const distance=total*index/Math.max(1,closed?points.length:points.length-1);
+    while(segment+1<edges.length&&distance>edges[segment].start+edges[segment].length)segment++;
+    const {from,to,start,length}=edges[segment],t=Math.min(1,(distance-start)/length);
+    const coordinate=axis=>Math.round((from[axis]+(to[axis]-from[axis])*t)*10)/10;
+    return [point.led,{...point,x:coordinate('x'),y:coordinate('y')}];
+  }));
+  return points.map(point=>mapped.get(point.led)??point);
+}
+
+export function splitLedChain(layout,componentId,segments,createId){
+  const component=layout.components.find(item=>item.id===componentId);
+  if(!component)throw Error('layout.chain.missing');
+  if(!Array.isArray(segments)||segments.length<2||segments.length>16||
+    segments.some(item=>!Number.isInteger(item.count)||item.count<1||typeof item.name!=='string'||!item.name.trim()||item.name.trim().length>120)||
+    segments.reduce((count,item)=>count+item.count,0)!==component.points.length)throw Error('layout.chain.invalid');
+  const wiring=validateLayoutPoints(component.points).sort((a,b)=>a.led-b.led);
+  let start=0;
+  const parts=segments.map((item,index)=>{
+    const points=wiring.slice(start,start+item.count);start+=item.count;
+    return {...structuredClone(component),id:index===0?component.id:createId(),name:item.name.trim(),points};
+  });
+  const ids=parts.map(part=>part.id);
+  return validateLayout({...layout,
+    components:layout.components.flatMap(item=>item.id===componentId?parts:[item]),
+    groups:layout.groups.map(group=>group.id==='all'||!group.members.includes(componentId)?group:
+      {...group,members:group.members.flatMap(member=>member===componentId?ids:[member])}),
+  });
+}
+
 /** Count compatibility permits user selection; it never claims a verified device match. */
 export function compatibleTemplates(templates,target){
   const points=validateLayoutPoints(targetPoints(target));
@@ -92,7 +183,7 @@ export function nativeLayoutTemplate(zone,target){
     }
     const native=validateLayoutPoints(pointsFromZone(zone)),byId=new Map(native.map(point=>[point.led,point]));
     if(points.some(point=>!byId.has(point.led)))return null;
-    return {schemaVersion:1,name:zone.matrix?.width?'Матрица устройства':'Порядок LED устройства',count:points.length,points:points.map(point=>({...byId.get(point.led)})),source:'native',...(Number.isInteger(zone.index)?{zone:zone.index}:{})};
+    return {schemaVersion:1,name:zone.matrix?.width?'Матрица устройства':'Порядок LED устройства',count:points.length,points:points.map(point=>({...byId.get(point.led)??point})),source:'native',...(Number.isInteger(zone.index)?{zone:zone.index}:{})};
   }catch{return null;}
 }
 

@@ -276,3 +276,14 @@
 @media (prefers-reduced-motion: reduce) {
   .rayloom .group-member-choice { transition: none; }
 }
+.spatial-size-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  padding: 6px 12px;
+}
+.spatial-size-control .mantine-NumberInput-root { width: 10rem; }
+.spatial-rotation-field { border: 0; margin: 0; padding: 0; min-width: 0; }
+.spatial-object-handle.is-rotate { cursor: grab; }
+.spatial-object-handle.is-scale { cursor: nwse-resize; }

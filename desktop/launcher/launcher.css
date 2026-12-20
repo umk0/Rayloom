@@ -86,8 +86,8 @@ button {
 }
 button:hover { background: #353d36 }
 button:focus-visible { outline: 2px solid #dbff69; outline-offset: 3px }
-#retry { background: #dbff69; color: #1c2714; border-color: #dbff69 }
-#retry:hover { background: #e7ffa2 }
+#retry, #install { background: #dbff69; color: #1c2714; border-color: #dbff69 }
+#retry:hover, #install:hover { background: #e7ffa2 }
 
 @keyframes spectrum { to { background-position: 146% 0 } }
 @keyframes loading {

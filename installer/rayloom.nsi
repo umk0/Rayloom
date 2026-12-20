@@ -112,9 +112,11 @@ Section "Uninstall"
  InitPluginsDir
  SetOutPath "$PLUGINSDIR"
  File /oname=UninstallDialog.exe "${UNINSTALL_UI}"
+ File "${RELEASE_ROOT}\app\shared\locales\en.json"
+ File "${RELEASE_ROOT}\app\shared\locales\ru.json"
  StrCmp $QuietUninstall "1" uninstall_confirmed
  ClearErrors
- ExecWait '"$PLUGINSDIR\UninstallDialog.exe"' $0
+ ExecWait '"$PLUGINSDIR\UninstallDialog.exe" confirm "$INSTDIR"' $0
  IfErrors uninstall_failed
  StrCmp $0 "0" uninstall_confirmed
  Goto uninstall_done
@@ -161,7 +163,7 @@ Section "Uninstall"
  StrCpy $2 "failed"
  uninstall_error:
  StrCmp $QuietUninstall "1" +2
-  ExecWait '"$PLUGINSDIR\UninstallDialog.exe" $2'
+  ExecWait '"$PLUGINSDIR\UninstallDialog.exe" $2 "$INSTDIR"'
  SetErrorLevel 1
  Abort
 

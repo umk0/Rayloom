@@ -1,21 +1,26 @@
+import {createTranslator} from './locale.mjs';
 import {hsv,scaleColor} from './spatial.mjs';
 
 // Shared by the native background renderer and the tiny, local library previews.
 export const BUILTIN_EFFECTS = [
- {id:'aurora',name:'Полярное сияние',description:'Ленты мятного и фиолетового света',category:'ambient',controls:['speed','scale']},
- {id:'nebula',name:'Туманность',description:'Медленно плывущее цветное облако',category:'ambient',controls:['speed','scale']},
- {id:'meteor',name:'Метеорный поток',description:'Светящиеся следы сквозь пространство',category:'dynamic',controls:['speed','scale']},
- {id:'ember',name:'Тёплый пепел',description:'Угли, искры и мягкое живое тепло',category:'ambient',controls:['speed','scale']},
- {id:'prism',name:'Призма',description:'Пересечение цветных граней',category:'dynamic',controls:['speed','scale']},
- {id:'tidal',name:'Прилив',description:'Бирюзовые волны и свет под водой',category:'ambient',controls:['speed','scale']},
- {id:'fireflies',name:'Светлячки',description:'Редкие огоньки в ночном воздухе',category:'ambient',controls:['speed','scale']},
- {id:'orbit',name:'Орбиты',description:'Вращающиеся световые рукава',category:'dynamic',controls:['speed','scale']},
- {id:'rainbow',name:'Спектр',description:'Радуга через всё пространство',category:'classic',controls:['speed','scale']},
- {id:'wave',name:'Волна',description:'Движение выбранного цвета',category:'classic',controls:['color','speed','scale']},
- {id:'breathing',name:'Дыхание',description:'Спокойная общая пульсация',category:'classic',controls:['color','speed']},
- {id:'solid',name:'Один цвет',description:'Постоянный выбранный цвет',category:'classic',controls:['color']},
- {id:'ripple',name:'Сфера',description:'Объёмная волна от центра',category:'classic',controls:['speed','scale']},
-];
+ {id:'aurora',category:'ambient',controls:['speed','scale']},
+ {id:'nebula',category:'ambient',controls:['speed','scale']},
+ {id:'meteor',category:'dynamic',controls:['speed','scale']},
+ {id:'ember',category:'ambient',controls:['speed','scale']},
+ {id:'prism',category:'dynamic',controls:['speed','scale']},
+ {id:'tidal',category:'ambient',controls:['speed','scale']},
+ {id:'fireflies',category:'ambient',controls:['speed','scale']},
+ {id:'orbit',category:'dynamic',controls:['speed','scale']},
+ {id:'rainbow',category:'classic',controls:['speed','scale']},
+ {id:'wave',category:'classic',controls:['color','speed','scale']},
+ {id:'breathing',category:'classic',controls:['color','speed']},
+ {id:'solid',category:'classic',controls:['color']},
+ {id:'ripple',category:'classic',controls:['speed','scale']},
+].map(effect=>describeBuiltinEffect(effect));
+
+export function describeBuiltinEffect(effect,t=createTranslator('ru')){
+ return {...effect,name:t('effect.builtin.'+effect.id),description:t('effect.builtin.'+effect.id+'.help')};
+}
 const TAU=Math.PI*2,unit=v=>Math.max(0,Math.min(1,v));
 const fract=v=>v-Math.floor(v);
 const hash=v=>fract(Math.sin(v*127.1+311.7)*43758.5453123);

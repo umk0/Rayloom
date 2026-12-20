@@ -1,3 +1,5 @@
+import * as locale from '../shared/locale.mjs';
+import * as localizedErrors from '../shared/localized-errors.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -22,7 +24,7 @@ function controller(){
  const remote={mode:'hardware',layout:fixture(),current:scenes.normalizeSceneConfig({effect:'prism'}),running:false};
  const react={useRef:initial=>{const index=cursor++;return slots[index]??(slots[index]={current:initial});},useState:initial=>{const index=cursor++;if(!(index in slots))slots[index]=typeof initial==='function'?initial():initial;return [slots[index],next=>{slots[index]=typeof next==='function'?next(slots[index]):next;}];},useEffect:()=>{}};
  const types={};vm.runInNewContext(typeSource,{exports:types});
- const modules={'react':react,'../studio-types':types,'../../shared/spatial.mjs':spatial,'../../shared/device-dedup.mjs':deviceDedup,'../../shared/device-visibility.mjs':visibility,'../../shared/scene-config.mjs':scenes,'../../shared/studio-hydration.mjs':hydration,'../../shared/device-layouts.mjs':deviceLayouts};
+ const modules={'../../shared/localized-errors.mjs':localizedErrors,'../../shared/locale.mjs':locale,'react':react,'../studio-types':types,'../../shared/spatial.mjs':spatial,'../../shared/device-dedup.mjs':deviceDedup,'../../shared/device-visibility.mjs':visibility,'../../shared/scene-config.mjs':scenes,'../../shared/studio-hydration.mjs':hydration,'../../shared/device-layouts.mjs':deviceLayouts};
  const exports={};
  const studio=async(method,args)=>{requests.push({method,args});if(pending.has(method))return pending.get(method).promise;if(method==='state')return structuredClone(remote);if(method==='save')return {};if(method==='play')return {current:args.config};throw Error('Unexpected IPC: '+method);};
  vm.runInNewContext(hookSource,{exports,require:name=>{if(!(name in modules))throw Error('Unexpected import: '+name);return modules[name];},window:{rayloom:{studio,snapshot:async()=>({mode:remote.mode,devices:[],plugins:[],starting:true})}},console,structuredClone,Date,Map,WeakMap,Set});

@@ -7,6 +7,7 @@ import * as spatial from '../shared/spatial.mjs';
 import * as availability from '../shared/device-visibility.mjs';
 import * as ports from '../shared/device-port-groups.mjs';
 import * as deviceDedup from '../shared/device-dedup.mjs';
+import {createTranslator} from '../shared/locale.mjs';
 
 const source=ts.transpileModule(readFileSync(new URL('../src/mantine/DevicesScreen.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const plain=value=>JSON.parse(JSON.stringify(value));
@@ -50,7 +51,7 @@ function harness({hardware=device(),catalog=async()=>({devices:[],layouts:[]})}=
   useEffect(effect,deps){const i=cursor++,old=slots[i];if(!old||deps.some((value,j)=>!Object.is(value,old.deps[j])))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:effect()};});}
  };
  const ui=new Proxy({Accordion:{Item:'Accordion.Item',Control:'Accordion.Control',Panel:'Accordion.Panel'},ScrollArea:{Autosize:'ScrollArea.Autosize'}},{get:(target,key)=>target[key]??String(key)}),jsx=(type,props)=>({type,props});
- const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':ui,'lucide-react':ui,'../../shared/spatial.mjs':spatial,'../../shared/device-dedup.mjs':deviceDedup,'../../shared/device-visibility.mjs':availability,'../../shared/device-port-groups.mjs':ports,'./StudioControls':{RayloomDisclosure:'RayloomDisclosure',RayloomSwitch:'RayloomSwitch'},'./DeviceLayoutPreview':{DeviceLayoutPreview:'DeviceLayoutPreview'},'./devices.css':{}};
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':ui,'lucide-react':ui,'../../shared/spatial.mjs':spatial,'../../shared/device-dedup.mjs':deviceDedup,'../../shared/device-visibility.mjs':availability,'../../shared/device-port-groups.mjs':ports,'./StudioControls':{RayloomDisclosure:'RayloomDisclosure',RayloomSwitch:'RayloomSwitch'},'./DeviceLayoutPreview':{DeviceLayoutPreview:'DeviceLayoutPreview'},'./DeviceChainDialog':{DeviceChainDialog:'DeviceChainDialog'},'./useLocale':{useTranslations:()=>createTranslator('ru')},'./devices.css':{}};
  const exports={};vm.runInNewContext(source,{exports,require:name=>{if(!(name in modules))throw Error('Unexpected import '+name);return modules[name];},Set,Map,console,window:{rayloom:{studio:async(method,args)=>{calls.studio.push({method,args});return method==='catalog'?catalog():{};}}}});
  const render=()=>{let tree,count=0;do{cursor=0;changed=false;effects=[];tree=expand(exports.DevicesScreen({s,onGroups:()=>{calls.groups++;},onInspect:id=>calls.inspect.push(id),onLayout:(id,opener)=>calls.layout.push({id,opener})}));effects.splice(0).forEach(effect=>effect());}while(changed&&++count<10);assert(count<10,'effects converge');return tree;};
  const setDevices=(devices,remembered=[])=>{s.devices=devices;s.rememberedDevices=remembered;s.liveDevices=new Map(devices.map(value=>[spatial.deviceKey(value),value]));};

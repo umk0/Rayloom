@@ -1,3 +1,4 @@
+import * as locale from '../shared/locale.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -9,7 +10,7 @@ import * as availability from '../shared/device-visibility.mjs';
 const source=ts.transpileModule(readFileSync(new URL('../src/mantine/DeviceLayoutPreview.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 let nextId=0;const jsx=(type,props)=>({type,props});
 const hex=c=>'#'+[c&255,(c>>8)&255,(c>>16)&255].map(value=>value.toString(16).padStart(2,'0')).join('');
-const modules={'react':{useMemo:fn=>fn(),useId:()=>`preview-${++nextId}`},'react/jsx-runtime':{jsx,jsxs:jsx},'../types':{hex},'../../shared/spatial.mjs':spatial,'../../shared/device-visibility.mjs':availability,'./device-layout-preview.css':{}};
+const modules={'./useLocale':{useTranslations:()=>locale.createTranslator('ru')},'../../shared/locale.mjs':locale,'react':{useMemo:fn=>fn(),useId:()=>`preview-${++nextId}`},'react/jsx-runtime':{jsx,jsxs:jsx},'../types':{hex},'../../shared/spatial.mjs':spatial,'../../shared/device-visibility.mjs':availability,'./device-layout-preview.css':{}};
 const exports={};vm.runInNewContext(source,{exports,require:name=>{if(!(name in modules))throw Error('Unexpected import '+name);return modules[name];},Set,Math,Number});
 const {DeviceLayoutPreview,projectDeviceLayout}=exports;
 const plain=value=>JSON.parse(JSON.stringify(value));

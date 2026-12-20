@@ -1,8 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultCamera,projectPoint,screenDeltaToWorld,screenDeltaAlongAxis,zoomAt,fitCamera,screenBounds,boundsVisible,keepPointInView,edgeIndicator,panCamera,MIN_ZOOM,MAX_ZOOM} from '../shared/spatial-view.mjs';
+import {centerOfPoints,pointerRotation,poseAroundCenter} from '../shared/spatial-view.mjs';
+import {transform} from '../shared/spatial.mjs';
 const view={width:900,height:420};
 const almost=(a,b)=>assert(Math.abs(a-b)<1e-7,`${a} != ${b}`);
+test('2D or 3D component resizing and rotation keep an off-center LED layout in place',()=>{
+ const origin={x:104,y:205,z:-12,rx:11,ry:-30,rz:14,scale:1.6};
+ const points=[{x:22,y:7,z:-9},{x:130,y:92,z:35}],pivot=centerOfPoints(points),before=transform(pivot,origin);
+ for(const changes of [{rz:134},{rx:51,ry:58},{scale:.3},{scale:2.5,rx:-9,ry:72,rz:87}]){
+  const pose=poseAroundCenter(origin,changes,pivot),after=transform(pivot,pose);
+  for(const axis of ['x','y','z'])almost(after[axis],before[axis]);
+  const a=transform(points[0],pose),b=transform(points[1],pose);
+  almost(Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z),pose.scale*Math.hypot(108,85,44));
+ }
+});
+test('angular drag wraps cleanly at the negative horizontal axis',()=>{
+ const pivot={x:0,y:0};
+ almost(pointerRotation({x:0,y:-1},{x:1,y:0},pivot),90);
+ almost(pointerRotation({x:-10,y:1},{x:-10,y:-1},pivot),2*Math.atan(.1)*180/Math.PI);
+});
 test('default 2D camera preserves XY and ignores depth',()=>{
  const c=defaultCamera();assert.equal(c.yaw,0);assert.equal(c.pitch,0);
  const a=projectPoint({x:12,y:34,z:500},c,view),b=projectPoint({x:12,y:34,z:-500},c,view);

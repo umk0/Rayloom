@@ -1,3 +1,5 @@
+import * as localizedErrors from '../shared/localized-errors.mjs';
+import {createTranslator} from '../shared/locale.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -25,7 +27,7 @@ function harness(localStorage=storage()){
     useEffect(effect,deps){const n=cursor++,previous=slots[n];if(!previous||!deps||deps.some((v,i)=>!Object.is(v,previous.deps?.[i]))){effects.push(()=>{previous?.cleanup?.();slots[n]={deps,cleanup:effect()};});}},
   };
   const components=new Proxy({},{get:(_,name)=>name}),jsx=(type,props)=>({type,props});
-  const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':components,'lucide-react':components,'./panels.css':{},'../types':{hex:v=>v,rgb:v=>v},'./StudioControls':components,'../../shared/panel-session.mjs':panelSession,'../../shared/canvas-authoring.mjs':authoring,'../../shared/canvas-templates.mjs':templates,'./CanvasAuthorHelp':{CanvasAuthorHelp:'CanvasAuthorHelp'}};
+  const modules={'../../shared/localized-errors.mjs':localizedErrors,'./useLocale':{useTranslations:()=>createTranslator('ru')},'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':components,'lucide-react':components,'./panels.css':{},'../types':{hex:v=>v,rgb:v=>v},'./StudioControls':components,'../../shared/panel-session.mjs':panelSession,'../../shared/canvas-authoring.mjs':authoring,'../../shared/canvas-templates.mjs':templates,'./CanvasAuthorHelp':{CanvasAuthorHelp:'CanvasAuthorHelp'}};
   const canvas=async(method,args)=>{calls.push({method,args});if(pending.has(method))return pending.get(method).promise;if(method==='list')return [];if(method==='state')return {target:'output',running:true,name:'Output A',output:'devices',controls:[]};if(method==='preview')return {target:'preview',running:true,name:args.name,output:false,controls:[]};if(method==='save')return {...args,id:'saved'};throw Error('Unexpected IPC '+method);};
   const exports={};vm.runInNewContext(source,{exports,require:name=>{if(!(name in modules))throw Error('Unexpected import '+name);return modules[name];},console,structuredClone,localStorage,setTimeout:()=>1,clearTimeout:()=>{},setInterval:()=>1,clearInterval:()=>{},window:{rayloom:{platform:'win32',canvas,studio:async(method)=>{calls.push({studio:method});if(method!=='state')throw Error('Hardware mutation forbidden');return {mode:'hardware'};}}}});
   const render=()=>{cursor=0;const tree=exports.CanvasEffectEditor({layout:{groups:[{id:'all',name:'All'}],components:[]},config:{}});for(const effect of effects.splice(0))effect();return tree;};
@@ -95,7 +97,7 @@ test('Monaco adapter reports current markers, focuses the requested location and
   const editor={getModel:()=>model,addAction:action=>actions.push(action),setPosition:p=>positions.push(p),revealPositionInCenter:()=>{},focus:()=>positions.push('focused')};
   const monaco={editor:{defineTheme:()=>{}},KeyMod:{CtrlCmd:1},KeyCode:{Enter:2,KeyS:3}};
   const jsx=(type,props)=>({type,props});
-  const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'@monaco-editor/react':{__esModule:true,default:'MonacoEditor',loader:{config:()=>{}}},'monaco-editor':monaco,'../../shared/canvas-authoring.mjs':authoring};
+  const modules={'../../shared/localized-errors.mjs':localizedErrors,'./useLocale':{useTranslations:()=>createTranslator('ru')},'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'@monaco-editor/react':{__esModule:true,default:'MonacoEditor',loader:{config:()=>{}}},'monaco-editor':monaco,'../../shared/canvas-authoring.mjs':authoring};
   const exports={};vm.runInNewContext(code,{exports,self:{},require:name=>name.endsWith('?worker')?class Worker{}:modules[name]});
   let shortcuts=0;const render=(reveal)=>{cursor=0;const tree=exports.default({value:'<canvas/>',onChange:()=>{},onPreview:()=>shortcuts++,onSave:()=>shortcuts++,onDiagnostics:value=>reported.push(value),reveal});for(const effect of effects.splice(0))effect();return tree.props;};
   let props=render();props.onMount(editor);

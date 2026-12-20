@@ -7,3 +7,9 @@
 .rayloom-device-layout-editor .rayloom-layout-led[data-selected] { fill: var(--rayloom-accent, #c5e879); stroke: #eef5dd; }
 .rayloom-device-layout-editor .rayloom-layout-led:focus-visible { outline: none; stroke: white; stroke-width: 3px; }
 .rayloom-device-layout-editor .rayloom-layout-led[aria-disabled=true] { cursor: default; }
+.rayloom-layout-svg[data-drawing], .rayloom-layout-svg[data-drawing] .rayloom-layout-led { cursor: crosshair; }
+.rayloom-device-layout-editor .rayloom-layout-svg[data-drawing] { height: clamp(210px, 29vh, 330px); }
+.rayloom-layout-svg[data-drawing] .rayloom-layout-led { opacity: .48; }
+.rayloom-layout-route { pointer-events: none; }
+.rayloom-layout-route polyline { fill: none; stroke: var(--rayloom-accent, #c5e879); stroke-width: 2; stroke-linejoin: round; }
+.rayloom-layout-route circle { fill: var(--rayloom-background, #121517); stroke: var(--rayloom-accent, #c5e879); stroke-width: 2; }

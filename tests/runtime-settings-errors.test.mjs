@@ -1,9 +1,11 @@
+import * as localizedErrors from '../shared/localized-errors.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as panelSession from '../shared/panel-session.mjs';
+import {createTranslator} from '../shared/locale.mjs';
 
 const source=ts.transpileModule(readFileSync(new URL('../src/mantine/RuntimeSettings.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const tick=async()=>{for(let i=0;i<6;i++)await Promise.resolve();};
@@ -25,7 +27,7 @@ function harness(){
   };
   const components=new Proxy({},{get:(_,name)=>name});
   const jsx=(type,props)=>({type,props});
-  const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':components,'lucide-react':components,'./panels.css':{},'../../shared/panel-session.mjs':panelSession};
+  const modules={'../../shared/localized-errors.mjs':localizedErrors,'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':components,'lucide-react':components,'./panels.css':{},'./useLocale':{useTranslations:()=>createTranslator('ru')},'../../shared/panel-session.mjs':panelSession};
   const exports={};
   vm.runInNewContext(source,{exports,require:name=>modules[name],setInterval:()=>1,clearInterval:()=>{},console,window:{rayloom:{platform:'win32',studio:async()=>({ready:true,mode:'hardware',settings:{autoStart:false},hardware:{elevated:false}}),window:action=>{calls.push(action);return quit.promise;}}}});
   const render=()=>{cursor=0;const tree=exports.RuntimeSettings();for(const effect of effects.splice(0))effect();return tree;};

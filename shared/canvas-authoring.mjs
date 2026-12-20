@@ -12,7 +12,9 @@ export function openCanvasExample(current,template,previous){
   return {document,previous:previous??(same?null:structuredClone(current))};
 }
 
-/** Only real, current Monaco errors/warnings become clickable source locations. */
+/** Only real, current Monaco errors/warnings become clickable source locations.
+ * @returns {{message:string,line:number,column:number,severity:'error'|'warning'}[]}
+ */
 export function canvasDiagnostics(markers,modelVersion){
   if(!Array.isArray(markers))return [];
   return markers.filter(marker=>marker&&(marker.severity===8||marker.severity===4)
@@ -20,6 +22,6 @@ export function canvasDiagnostics(markers,modelVersion){
     &&Number.isInteger(marker.startLineNumber)&&marker.startLineNumber>0
     &&Number.isInteger(marker.startColumn)&&marker.startColumn>0
     &&(marker.modelVersionId===undefined||marker.modelVersionId===modelVersion))
-    .map(marker=>({message:marker.message,line:marker.startLineNumber,column:marker.startColumn,severity:marker.severity===8?'error':'warning'}))
+    .map(marker=>({message:marker.message,line:marker.startLineNumber,column:marker.startColumn,severity:/** @type {'error'|'warning'} */ (marker.severity===8?'error':'warning')}))
     .sort((a,b)=>a.line-b.line||a.column-b.column);
 }

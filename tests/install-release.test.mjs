@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {installRelease,rollbackRelease,uninstallRelease,resolveUpdateTarget,verifyUpdateTarget} from '../shared/install-release.mjs';
+import {exportProfile,isProfileExport} from '../shared/profile-transfer.mjs';
+import {hasOpenedEditor} from '../desktop/first-run.cjs';
 
 function fixture(){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rayloom-install-test-'));
@@ -64,6 +66,40 @@ test('an update remains bound to the installation and profile that requested it'
   assert.equal(fs.existsSync(other),false);
   assert.equal(installRelease({packageDir:second,installDir:f.install,dataDir:f.data,updateTarget:target}).operation,'update');
   assert.throws(()=>verifyUpdateTarget(target),/Установка изменилась/);
+ }finally{f.cleanup();}
+});
+test('a live profile export imports its saved data on a fresh Windows install and asks for local startup choices',()=>{
+ const f=fixture();try{
+  const saved={
+   'hardware/studio/layout.json':'{"components":[{"pose":{"rz":90,"scale":0.7}}]}',
+   'hardware/studio/templates.json':'[{"name":"GPU"}]',
+   'virtual/studio/scenes.json':'[{"name":"My scene"}]',
+   'native-hardware/plugins/settings/fan.json':'{"preset":"mine"}',
+   'remembered-hardware.json':'[{"name":"RGB memory"}]',
+   'locale.json':'{"choice":"ru"}',
+  };
+  for(const [name,bytes] of Object.entries(saved))f.write(f.source,name,bytes);
+  const startup={mode:'hardware',continueOnClose:true,autoStart:true,elevatedStartup:true,startupTaskName:'old',approvedRuntimeRelease:'old-release'};
+  const transient=['runtime.json','hardware/studio/game-auth.json','hardware/studio/layout.json.agent.tmp',
+   'native-hardware/plugins/legacy.dll','Code Cache/js/cache','.rayloom-first-run.json'];
+  for(const name of transient)f.write(f.source,name,'{}');
+  f.write(f.source,'runtime.json',JSON.stringify({pid:process.pid}));
+  f.write(f.source,'app-settings.json',JSON.stringify(startup));
+  const backup=path.join(f.root,'Rayloom profile');
+  assert.throws(()=>exportProfile(f.source,path.join(f.source,'backup')),/outside/);
+  assert.equal(exportProfile(f.source,backup).files,Object.keys(saved).length+1);
+  assert.equal(isProfileExport(backup),true);
+  assert.throws(()=>exportProfile(f.source,backup),/already exists/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.source,'app-settings.json'),'utf8')),startup);
+  const result=installRelease({packageDir:f.release('1.0.7','test installer'),installDir:f.install,dataDir:f.data,sourceProfile:backup});
+  assert.equal(result.migrated,true);
+  assert.equal(hasOpenedEditor(f.data),false);
+  for(const root of [backup,f.data]){
+   for(const [name,bytes] of Object.entries(saved))assert.equal(fs.readFileSync(path.join(root,name),'utf8'),bytes);
+   for(const name of transient)assert.equal(fs.existsSync(path.join(root,name)),false,name);
+   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root,'app-settings.json'),'utf8')),
+    {mode:'hardware',continueOnClose:true,autoStart:false,elevatedStartup:false,startupTaskName:null});
+  }
  }finally{f.cleanup();}
 });
 test('installer rejects damaged releases, occupied data and running engines',()=>{

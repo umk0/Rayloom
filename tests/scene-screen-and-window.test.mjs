@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as library from '../shared/scene-library.mjs';
 import * as panelSession from '../shared/panel-session.mjs';
+import {createTranslator} from '../shared/locale.mjs';
 
 const sources=Object.fromEntries(['ScenesScreen','WindowTitlebar'].map(name=>[name,ts.transpileModule(fs.readFileSync(new URL(`../src/mantine/${name}.tsx`,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText]));
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
@@ -19,7 +20,7 @@ function harness(name,props,api={}){
   const ref=react.useRef(null);if(!ref.current){const values={...options.initialValues};ref.current={key:field=>field,getInputProps:field=>({defaultValue:values[field],onChange:e=>{values[field]=e.currentTarget.value;options.onValuesChange?.(values);}}),onSubmit:handler=>input=>handler(input)};}return ref.current;
  };
  const components=new Proxy({},{get:(_,name)=>name}),jsx=(type,props)=>({type,props});
- const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':components,'@mantine/form':{useForm},'lucide-react':components,'./StudioControls':components,'../../shared/scene-library.mjs':library,'../../shared/panel-session.mjs':panelSession};
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':components,'@mantine/form':{useForm},'lucide-react':components,'./StudioControls':components,'./useLocale':{useTranslations:()=>createTranslator('ru')},'../../shared/scene-library.mjs':library,'../../shared/panel-session.mjs':panelSession};
  const exports={};vm.runInNewContext(sources[name],{exports,require:key=>{if(!(key in modules))throw Error('Unexpected import '+key);return modules[key];},window:{rayloom:api},console,Map,Set});
  const render=()=>{cursor=0;const tree=exports[name](props);for(const effect of effects.splice(0))cleanups.push(effect());return tree;};
  return {render,unmount:()=>{for(const cleanup of cleanups)cleanup?.();}};

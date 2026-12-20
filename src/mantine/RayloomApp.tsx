@@ -4,7 +4,7 @@ import {ArrowLeft,ArrowRight,Boxes,Check,Code2,Download,Gamepad2,Layers3,Lightbu
 import {useStudio,type StudioController} from './useStudio';
 import {WindowTitlebar} from './WindowTitlebar';
 import {FirstRun} from './FirstRun';
-import {useLocale,type LocaleTranslator} from './useLocale';
+import {LocaleProvider,useLocale,type LocaleTranslator} from './useLocale';
 import {applyTheme} from './theme-preferences';
 import {SpatialCanvas} from './SpatialCanvas';
 import {PortInspector} from './PortInspector';
@@ -18,7 +18,6 @@ import {builtInExtensions} from '../../shared/extension-catalog.mjs';
 import {RayloomDisclosure,RayloomSlider} from './StudioControls';
 import {isComponentAvailable} from '../../shared/device-visibility.mjs';
 import {normalizeSceneConfig} from '../../shared/scene-config.mjs';
-import {russianCount} from '../../shared/locale-ru.mjs';
 
 const RuntimeSettings=lazy(()=>import('./RuntimeSettings').then(m=>({default:m.RuntimeSettings})));
 const CanvasEffectEditor=lazy(()=>import('./CanvasEffectEditor').then(m=>({default:m.CanvasEffectEditor})));
@@ -28,15 +27,14 @@ const VisualMapPanel=lazy(()=>import('./VisualMapPanel').then(m=>({default:m.Vis
 const DeviceLayoutDialog=lazy(()=>import('./DeviceLayoutDialog').then(m=>({default:m.DeviceLayoutDialog})));
 type Tab='light'|'devices'|'groups'|'scenes'|'editor'|'extensions'|'settings'|'native'|'plugin'|'map';
 const nav=[{id:'light',label:'light',icon:Lightbulb},{id:'devices',label:'devices',icon:Monitor},{id:'scenes',label:'scenes',icon:Layers3},{id:'editor',label:'create',icon:Code2},{id:'extensions',label:'extensions',icon:Boxes}] as const;
-const integrationList:{id:string;title:string}[]=builtInExtensions;
-class ScreenBoundary extends ReactComponent<{children:ReactNode;onBack:()=>void},{error:string}>{
+class ScreenBoundary extends ReactComponent<{children:ReactNode;onBack:()=>void;t:LocaleTranslator},{error:string}>{
  state={error:''};static getDerivedStateFromError(error:Error){return {error:error.message};}
- render(){return this.state.error?<Alert color="red" title="Не удалось открыть этот раздел"><Text size="sm">Можно вернуться к подсветке. Ваш сохранённый профиль остаётся на месте.</Text><Button mt="md" variant="light" onClick={this.props.onBack}>Вернуться к моему свету</Button><Accordion mt="md"><Accordion.Item value="details"><Accordion.Control>Подробности</Accordion.Control><Accordion.Panel>{this.state.error}</Accordion.Panel></Accordion.Item></Accordion></Alert>:this.props.children;}
+ render(){const {t,onBack,children}=this.props;return this.state.error?<Alert color="red" title={t('screen.error')}><Text size="sm">{t('screen.recover')}</Text><Button mt="md" variant="light" onClick={onBack}>{t('screen.back')}</Button><Accordion mt="md"><Accordion.Item value="details"><Accordion.Control>{t('screen.details')}</Accordion.Control><Accordion.Panel>{this.state.error}</Accordion.Panel></Accordion.Item></Accordion></Alert>:children;}
 }
 
 export function RayloomApp(){
  const language=useLocale();const {t,dir}=language;
- const s=useStudio();const [tab,setTab]=useState<Tab>('light'),[plugin,setPlugin]=useState(''),[nativeTab,setNativeTab]=useState('effects'),[expanded,setExpanded]=useState(false),[inspectorMode,setInspectorMode]=useState('effect'),[devicesOpen,setDevicesOpen]=useState(false);
+ const s=useStudio(t);const [tab,setTab]=useState<Tab>('light'),[plugin,setPlugin]=useState(''),[nativeTab,setNativeTab]=useState('effects'),[expanded,setExpanded]=useState(false),[inspectorMode,setInspectorMode]=useState('effect'),[devicesOpen,setDevicesOpen]=useState(false);
  const [availableUpdate,setAvailableUpdate]=useState<{version:string;external:boolean}|null>(null);
  const [layoutTarget,setLayoutTarget]=useState('');
  const layoutOpener=useRef<HTMLButtonElement|null>(null);
@@ -61,9 +59,9 @@ export function RayloomApp(){
  const layoutComponent=s.layout.components.find(c=>c.id===layoutTarget),layoutDevice=layoutComponent?s.liveDevices.get(layoutComponent.deviceKey):undefined;
  const inspector=selected?<PortInspector key={selected.id} component={selected} device={isComponentAvailable(selected,device)?device:undefined} layout={s.layout} onCalibrationApplied={s.adoptLayout} onChange={s.update} onGroupsChange={groups=>s.edit({...s.layout,groups})} onSplit={part=>s.split(selected,part)} onBack={()=>chooseComponent('')} onIdentify={(led,color)=>s.identify(selected.id,led,color)} onEditLayout={opener=>openLayout(selected.id,opener)} onSaveTemplate={async()=>{await window.rayloom.studio('template.save',{component:selected.id,layout:s.layout,points:selected.points,name:selected.name,replace:false});}} templates={s.templates} run={s.run} busy={s.busy}/>:null;
  const activeNav=tab==='groups'?'devices':['native','plugin','map'].includes(tab)?'extensions':tab;
- const title=tab==='light'?t('desk'):tab==='groups'?t('groups'):tab==='native'?t('builtInScene'):tab==='plugin'?(integrationList.find(p=>p.id===plugin)?.title??t('extensionSettings')):tab==='map'?t('maps'):t(nav.find(n=>n.id===tab)?.label??'settings');
+ const title=tab==='light'?t('desk'):tab==='groups'?t('groups'):tab==='native'?t('builtInScene'):tab==='plugin'?t(builtInExtensions.find((p:{id:string;titleKey:string})=>p.id===plugin)?.titleKey??'extensionSettings'):tab==='map'?t('maps'):t(nav.find(n=>n.id===tab)?.label??'settings');
  const status=t(s.snapshot.error?'deviceError':!s.ready?'discovering':s.running?'playing':'paused');
- return <div className="rayloom studio" data-ui="mantine">
+ return <LocaleProvider value={t}><div className="rayloom studio" data-ui="mantine">
   <WindowTitlebar onError={s.setNotice}/>
   <FirstRun mode={mode} ready={s.ready} t={t} dir={dir}/>
   <aside className="ray-navigation studio-nav" aria-label={t('navigation')}>
@@ -72,18 +70,18 @@ export function RayloomApp(){
   </aside>
   <ScrollArea className="ray-content" viewportRef={viewport} type="auto" scrollbarSize={5} offsetScrollbars={false}>
    <main className={'ray-main'+(tab==='light'?' is-workspace':'')}>
-    <Group justify="space-between" gap="md" className="ray-page-heading"><Group gap="xl"><Title order={1}>{title}</Title>{tab==='light'&&<Text className="ray-live-status" size="sm"><span className={s.running?'live-dot active':'live-dot'}/>{status}</Text>}</Group>{tab==='light'&&<Button variant="subtle" color="gray" leftSection={<Monitor size={17}/>} onClick={()=>setDevicesOpen(true)}>{language.locale==='ru'?russianCount(s.devices.length,{one:'устройство',few:'устройства',many:'устройств'}):t('deviceCount',{count:String(s.devices.length)})}</Button>}{['native','plugin','map'].includes(tab)&&<Button variant="subtle" leftSection={<ArrowLeft size={16}/>} onClick={()=>choose('extensions')}>{t('backToExtensions')}</Button>}</Group>
+    <Group justify="space-between" gap="md" className="ray-page-heading"><Group gap="xl"><Title order={1}>{title}</Title>{tab==='light'&&<Text className="ray-live-status" size="sm"><span className={s.running?'live-dot active':'live-dot'}/>{status}</Text>}</Group>{tab==='light'&&<Button variant="subtle" color="gray" leftSection={<Monitor size={17}/>} onClick={()=>setDevicesOpen(true)}>{t('counts.devices',{count:s.devices.length})}</Button>}{['native','plugin','map'].includes(tab)&&<Button variant="subtle" leftSection={<ArrowLeft size={16}/>} onClick={()=>choose('extensions')}>{t('backToExtensions')}</Button>}</Group>
     {availableUpdate&&tab!=='settings'&&<Alert color="ray" mb="md" dir={dir} title={t('available',{version:availableUpdate.version})}><Group justify="space-between" align="center">{!availableUpdate.external&&<Text size="sm">{t('updateReady')}</Text>}<Button size="xs" variant="light" onClick={()=>choose('settings')}>{t('updates')}</Button></Group></Alert>}
     {(s.snapshot.error||s.state?.error)&&<Alert color="red" mb="md" role="alert">{s.snapshot.error||s.state.error}</Alert>}
     {s.state?.mode==='virtual'&&<Text className="ray-virtual-note" size="xs" mb="md">{t('virtualStudio')} <Button variant="transparent" size="compact-xs" onClick={()=>choose('settings')}>{t('change')}</Button></Text>}
     {!!s.state?.warnings?.length&&<Alert color="yellow" mb="md" title={t('incompleteDevices')}><Text size="sm">{s.state.warnings[0]}</Text><Button variant="subtle" size="compact-sm" onClick={()=>choose('devices')}>{t('checkDevices')}</Button></Alert>}
-    <ScreenBoundary key={tab+plugin} onBack={()=>choose('light')}><Suspense fallback={<Group justify="center" mih={220}><Loader size="sm"/><Text c="dimmed">{t('loadingScreen')}</Text></Group>}>
+    <ScreenBoundary key={tab+plugin} t={t} onBack={()=>choose('light')}><Suspense fallback={<Group justify="center" mih={220}><Loader size="sm"/><Text c="dimmed">{t('loadingScreen')}</Text></Group>}>
     {tab==='light'&&<>
      <div className="ray-workspace-grid">
       <section className="ray-space-column" aria-label={t('space')}>
        <Group className="ray-space-toolbar" gap="lg" wrap="nowrap"><div className="ray-target"><Select aria-label={t('lightingGroup')} value={s.config.group} onChange={value=>value&&s.setField('group',value)} data={s.layout.groups.map(g=>({value:g.id,label:g.name}))} leftSection={<Layers3 size={16}/>} allowDeselect={false}/><Button variant="transparent" size="compact-xs" onClick={()=>choose('groups')}>{t('editGroups')}</Button></div><div className="ray-brightness"><RayloomSlider label={t('brightness')} value={s.config.brightness} suffix="%" onChange={value=>s.setField('brightness',value)}/></div></Group>
        <SpatialCanvas layout={s.layout} selected={s.selected} onSelect={chooseComponent} onChange={s.update} devices={s.snapshot.devices} inspector={inspector} onExpandedChange={setExpanded} onSave={()=>void s.run(s.save,t('layoutSaved'))} dirty={s.dirty} busy={s.busy} feedback={s.notice?{text:s.notice}:undefined}/>
-       <Group justify="space-between" className="ray-space-save"><Text size="xs" c="dimmed">{t(s.dirty?'layoutChanged':'layoutSaved')} · {language.locale==='ru'?russianCount(s.layout.components.length,{one:'компонент',few:'компонента',many:'компонентов'}):t('componentCount',{count:String(s.layout.components.length)})}</Text><Button variant="subtle" size="compact-sm" disabled={!s.dirty||s.busy} leftSection={<Save size={14}/>} onClick={()=>void s.run(s.save,t('layoutSaved'))}>{t('saveLayout')}</Button></Group>
+       <Group justify="space-between" className="ray-space-save"><Text size="xs" c="dimmed">{t(s.dirty?'layoutChanged':'layoutSaved')} · {t('counts.components',{count:s.layout.components.length})}</Text><Button variant="subtle" size="compact-sm" disabled={!s.dirty||s.busy} leftSection={<Save size={14}/>} onClick={()=>void s.run(s.save,t('layoutSaved'))}>{t('saveLayout')}</Button></Group>
       </section>
       {!expanded&&<aside className="ray-inspector" aria-label={t('selection')}>
        {selected&&<SegmentedControl fullWidth mb="lg" value={inspectorMode} onChange={setInspectorMode} data={[{value:'effect',label:t('effect')},{value:'device',label:t('device')}]}/>}
@@ -106,9 +104,9 @@ export function RayloomApp(){
    </main>
   </ScrollArea>
   <Modal opened={devicesOpen} onClose={()=>setDevicesOpen(false)} title={t('workspaceDevices')} size="md" className="rayloom"><Stack gap={0}>{s.layout.components.filter(c=>isComponentAvailable(c,s.liveDevices.get(c.deviceKey))).map(c=><Button key={c.id} variant="subtle" color="gray" justify="space-between" h="auto" py="sm" rightSection={<ArrowRight size={16}/>} onClick={()=>{chooseComponent(c.id);setDevicesOpen(false);choose('light');}}>{c.name}</Button>)}<Divider my="sm"/><Button variant="light" onClick={()=>{setDevicesOpen(false);choose('devices');}}>{t('allDevices')}</Button></Stack></Modal>
-  {layoutComponent&&<Suspense fallback={<Modal opened returnFocus={false} onClose={()=>setLayoutTarget('')} title={t('deviceLayout')} classNames={{root:'rayloom'}} zIndex={1300}><Loader size="sm"/></Modal>}><DeviceLayoutDialog key={mode+':'+layoutComponent.id} component={layoutComponent} device={isComponentAvailable(layoutComponent,layoutDevice)?layoutDevice:undefined} templates={s.templates} busy={s.busy} onClose={()=>setLayoutTarget('')} onApply={(points,expected,source)=>s.applyDeviceLayout(layoutComponent.id,points,expected,source)} onSaveTemplate={async(name,points,replace)=>{await window.rayloom.studio('template.save',{component:layoutComponent.id,layout:s.layout,points,name,replace});void s.refresh().catch(()=>{});}} onIdentify={isComponentAvailable(layoutComponent,layoutDevice)?led=>s.identify(layoutComponent.id,led):undefined}/></Suspense>}
+  {layoutComponent&&<Suspense fallback={<Modal opened returnFocus={false} onClose={()=>setLayoutTarget('')} title={t('deviceLayout')} classNames={{root:'rayloom'}} zIndex={1300}><Loader size="sm"/></Modal>}><DeviceLayoutDialog key={mode+':'+layoutComponent.id} component={layoutComponent} layout={s.layout} device={layoutDevice} templates={s.templates} busy={s.busy} onClose={()=>setLayoutTarget('')} onApply={(points,expected,source)=>s.applyDeviceLayout(layoutComponent.id,points,expected,source)} onSaveTemplate={async(name,points,replace)=>{const draft={...s.layout,components:s.layout.components.map(c=>c.id===layoutComponent.id?{...c,points}:c)};await window.rayloom.studio('template.save',{component:layoutComponent.id,layout:draft,points,name,replace});void s.refresh().catch(()=>{});}} onIdentify={layoutDevice?led=>s.identifyPort(layoutComponent.id,led):undefined}/></Suspense>}
   {s.notice&&!expanded&&<Notification className="ray-notice" role="status" title="Rayloom" onClose={()=>s.setNotice('')} withBorder>{s.notice}</Notification>}
- </div>;
+ </div></LocaleProvider>;
 }
 
 
@@ -122,7 +120,54 @@ function UpdateSettings({t,dir}:{t:LocaleTranslator;dir:'ltr'|'rtl'}){
  return <section dir={dir}><Group justify="space-between" align="center"><div><Title order={2}>{t('updates')}</Title><Text size="sm" c="dimmed" mt="xs">{t('updateHelp')}</Text></div><Button variant="default" leftSection={<RefreshCw size={16}/>} disabled={busy} onClick={()=>void action('check')}>{t('check')}</Button></Group><Text size="sm" mt="md">{message}</Text>{error&&<Alert color="red" mt="sm" title={t('failed')}>{error}</Alert>}{status?.status==='available'&&<Button mt="md" loading={busy} onClick={()=>void action(external?'open-release':'apply')}>{t(external?'openRelease':'apply')}</Button>}</section>;
 }
 function SettingsScreen({s,language,onTheme,onNativeSettings}:{s:StudioController;language:ReturnType<typeof useLocale>;onTheme:()=>void;onNativeSettings:()=>void}){
+ const {t}=language;
+ const [exporting,setExporting]=useState(false),[exported,setExported]=useState(''),[exportError,setExportError]=useState('');
+ const exportSettings=async()=>{
+  setExporting(true);setExported('');setExportError('');
+  try{
+   const result=await window.rayloom.studio('profile.export');
+   if(result?.path)setExported(result.path);
+  }catch{setExportError(t('profileTransfer.failed'));}
+  finally{setExporting(false);}
+ };
  const animations=s.state?.deviceAnimations??[];
  const deviceFps=Number(s.state?.metrics?.deviceAnimationFps??0);
- return <Stack gap="xl"><Select label={language.t('language')} value={language.choice} onChange={value=>value&&language.select(value)} data={language.options} allowDeselect={false}/><RuntimeSettings/><Divider/><UpdateSettings t={language.t} dir={language.dir}/><Divider/><section><Title order={2} mb="lg">Интерфейс и оборудование</Title><Group align="end"><Select label="Режим оборудования" aria-label="Режим оборудования" value={s.state?.mode??'hardware'} onChange={value=>value&&void s.changeMode(value)} disabled={s.busy||s.snapshot.starting} allowDeselect={false} data={[{value:'hardware',label:'Моё оборудование'},{value:'virtual',label:'Виртуальная студия'}]}/><Button variant="default" onClick={onTheme}>Оформление</Button></Group><RayloomDisclosure title="Качество воспроизведения"><Select label="Целевая частота" aria-label="Целевая частота кадров" value={String(s.config.fps)} onChange={value=>value&&s.setField('fps',Number(value))} data={[...new Set<number>([30,60,90,120,s.config.fps])].sort((a,b)=>a-b).map(fps=>({value:String(fps),label:fps+' FPS'}))}/><Text size="sm" c="dimmed" my="md">Скорость эффекта меняет движение, частота — плавность. Изменение применяется вместе с эффектом.</Text>{animations.length?<><Text size="xs" c="dimmed">{animations.map((animation:any)=>animation.device.name).join(', ')}: {deviceFps.toFixed(1)} FPS внутри устройства</Text><Text size="xs" c="dimmed">Кадры сохранены в памяти устройства; приложение не отправляет их по USB во время петли.</Text></>:<Text size="xs" c="dimmed">Сейчас: {Number(s.state?.metrics?.achievedFps??0).toFixed(1)} отправок/с</Text>}</RayloomDisclosure><RayloomDisclosure title="Общие настройки библиотеки эффектов"><Button variant="light" onClick={onNativeSettings}>Настроить библиотеку</Button></RayloomDisclosure></section><Divider/><section><Title order={2}>О Rayloom</Title><Text size="sm" c="dimmed" mt="sm">Свет компьютера и пространства вокруг вас. Программа с открытым исходным кодом.</Text><RayloomDisclosure title="Благодарности и лицензии"><Text size="sm">Rayloom основан на OpenRGB. Спасибо авторам драйверов, Plugin API, Effects Plugin и сообществу за эту основу.</Text><Text size="sm" c="dimmed" mt="sm">Ядро: {s.snapshot.status?.upstream??'OpenRGB'} · Plugin API {s.snapshot.status?.pluginApi??'—'} · Qt {s.snapshot.status?.qt??'—'}. Основной код: GPL-2.0-or-later. Интерфейс: Electron, React, Mantine, Monaco, Inter и Lucide. Лицензии и уведомления сохранены в проекте.</Text></RayloomDisclosure></section></Stack>;
+ return <Stack gap="xl" maw={980}>
+  <Select label={t('language')} value={language.choice} onChange={value=>value&&language.select(value)} data={language.options} allowDeselect={false}/>
+  <RuntimeSettings/>
+  <Divider/>
+  <section>
+   <Title order={2}>{t('profileTransfer.title')}</Title>
+   <Text size="sm" c="dimmed" mt="xs">{t('profileTransfer.help')}</Text>
+   <Button mt="md" variant="default" leftSection={<Download size={16}/>} loading={exporting} onClick={()=>void exportSettings()}>{t('profileTransfer.export')}</Button>
+   {exportError&&<Alert mt="sm" color="red" role="alert">{exportError}</Alert>}
+   {exported&&<Text mt="sm" size="sm" role="status" style={{overflowWrap:'anywhere'}}>{t('profileTransfer.saved',{path:exported})}</Text>}
+  </section>
+  <Divider/>
+  <UpdateSettings t={t} dir={language.dir}/>
+  <Divider/>
+  <section>
+   <Title order={2} mb="lg">{t('settings.interface')}</Title>
+   <Group align="end">
+    <Select label={t('settings.hardwareMode')} value={s.state?.mode??'hardware'} onChange={value=>value&&void s.changeMode(value)} disabled={s.busy||s.snapshot.starting} allowDeselect={false} data={[{value:'hardware',label:t('settings.physical')},{value:'virtual',label:t('settings.virtual')}]}/>
+    <Button variant="default" onClick={onTheme}>{t('settings.theme')}</Button>
+   </Group>
+   <RayloomDisclosure title={t('settings.playbackQuality')}>
+    <Select label={t('settings.targetRate')} aria-label={t('settings.targetRateAria')} value={String(s.config.fps)} onChange={value=>value&&s.setField('fps',Number(value))} data={[...new Set<number>([30,60,90,120,s.config.fps])].sort((a,b)=>a-b).map(fps=>({value:String(fps),label:fps+' FPS'}))}/>
+    <Text size="sm" c="dimmed" my="md">{t('settings.speedHelp')}</Text>
+    {animations.length?<><Text size="xs" c="dimmed">{animations.map((animation:any)=>animation.device.name).join(', ')} · {deviceFps.toFixed(1)} {t('settings.onDevice')}</Text><Text size="xs" c="dimmed">{t('settings.deviceLoop')}</Text></>:
+     <Text size="xs" c="dimmed">{t('settings.liveUpdates',{fps:Number(s.state?.metrics?.achievedFps??0).toFixed(1)})}</Text>}
+   </RayloomDisclosure>
+   <RayloomDisclosure title={t('settings.effectLibrary')}><Button variant="light" onClick={onNativeSettings}>{t('settings.configureLibrary')}</Button></RayloomDisclosure>
+  </section>
+  <Divider/>
+  <section>
+   <Title order={2}>{t('settings.about')}</Title>
+   <Text size="sm" c="dimmed" mt="sm">{t('settings.aboutHelp')}</Text>
+   <RayloomDisclosure title={t('settings.credits')}>
+    <Text size="sm">{t('settings.creditsOpenRgb')}</Text>
+    <Text size="sm" c="dimmed" mt="sm">{t('settings.creditsDetails',{core:s.snapshot.status?.upstream??'OpenRGB',api:s.snapshot.status?.pluginApi??'—',qt:s.snapshot.status?.qt??'—'})}</Text>
+   </RayloomDisclosure>
+  </section>
+ </Stack>;
 }

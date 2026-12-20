@@ -16,7 +16,9 @@ const [setupExe, previous] = process.argv.slice(2).map(value => path.resolve(val
 if (!setupExe || !previous) throw Error('Usage: node scripts/test-setup-ui.mjs SETUP_EXE PREVIOUS_RELEASE');
 const {_electron} = createRequire(import.meta.url)(process.env.RAYLOOM_PLAYWRIGHT_MODULE || 'playwright');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'rayloom-setup-ui-'));
-const output = path.resolve(import.meta.dirname, '../artifacts/setup-ui', new Date().toISOString().replace(/[:.]/g, '-'));
+const output = process.env.RAYLOOM_SETUP_EVIDENCE
+  ? path.resolve(process.env.RAYLOOM_SETUP_EVIDENCE)
+  : path.resolve(import.meta.dirname, '../artifacts/setup-ui', new Date().toISOString().replace(/[:.]/g, '-'));
 fs.mkdirSync(output, {recursive: true});
 const local = path.join(temp, 'Локальные данные');
 const source = path.join(temp, 'Прежний профиль');

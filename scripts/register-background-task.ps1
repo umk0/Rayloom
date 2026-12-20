@@ -40,18 +40,18 @@ function Assert-LumenRequest {
     }
 }
 function Write-LumenSettings([byte[]]$Bytes) {
-    $lumenTemporary = $script:lumenSettingsPath + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+    $lumenTemporary = $lumenSettingsPath + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
     try {
         [IO.File]::WriteAllBytes($lumenTemporary,$Bytes)
         # Windows PowerShell 5.1 binds $null to String.Empty for this overload.
         # NullString passes an actual null backup path to System.IO.File.Replace.
-        if (Test-Path -LiteralPath $script:lumenSettingsPath) { [IO.File]::Replace($lumenTemporary,$script:lumenSettingsPath,[NullString]::Value) }
-        else { [IO.File]::Move($lumenTemporary,$script:lumenSettingsPath) }
+        if (Test-Path -LiteralPath $lumenSettingsPath) { [IO.File]::Replace($lumenTemporary,$lumenSettingsPath,[NullString]::Value) }
+        else { [IO.File]::Move($lumenTemporary,$lumenSettingsPath) }
     } finally { if (Test-Path -LiteralPath $lumenTemporary) { Remove-Item -LiteralPath $lumenTemporary -Force } }
 }
 function Write-LumenResult($Value) {
     $lumenJson = $Value | ConvertTo-Json -Depth 8 -Compress
-    if ($ResultPath -and $script:lumenResultPathValidated) {
+    if ($ResultPath -and $lumenResultPathValidated) {
         $lumenTempResult = $ResultPath + '.tmp'
         [IO.File]::WriteAllText($lumenTempResult,$lumenJson,(New-Object Text.UTF8Encoding($false)))
         if (Test-Path -LiteralPath $ResultPath) { [IO.File]::Replace($lumenTempResult,$ResultPath,[NullString]::Value) }
@@ -141,7 +141,7 @@ try {
         throw 'Найдена задача прежней версии с несовпадающими параметрами; она не изменена.'
     }
     $lumenLegacyXml = if ($lumenLegacyTask) { Export-ScheduledTask -TaskPath '\' -TaskName $lumenLegacyTaskName } else { $null }
-    $script:lumenSettingsPath = Join-Path $DataDir 'app-settings.json'
+    $lumenSettingsPath = Join-Path $DataDir 'app-settings.json'
     $lumenOriginalSettings = if (Test-Path -LiteralPath $lumenSettingsPath) { [IO.File]::ReadAllBytes($lumenSettingsPath) } else { $null }
     $lumenSettings = [ordered]@{}
     if ($null -ne $lumenOriginalSettings) {
@@ -159,10 +159,13 @@ try {
         if ($property -and $property.Value -eq $expected) { $lumenOwnedRun[$name] = $property.Value }
     }
     $lumenRemovedRun = @()
-    $lumenTaskChanged=$false;$lumenSettingsChanged=$false;$lumenLegacyTaskChanged=$false
+    $lumenTaskChanged=$false;$lumenSettingsChanged=$false;$lumenLegacyTaskChanged=$false;$lumenAddedRun=$false
     try {
         Assert-LumenRequest
         if ($Operation -eq 'Register') {
+            if ($lumenRunProperties -and $lumenRunProperties.PSObject.Properties['Rayloom'] -and -not $lumenOwnedRun.ContainsKey('Rayloom')) {
+                throw 'Обычный автозапуск Rayloom уже принадлежит другой установке или профилю.'
+            }
             $lumenAction = New-ScheduledTaskAction -Execute $lumenActionPlan.Execute -Argument $lumenActionPlan.Arguments -WorkingDirectory $lumenActionPlan.WorkingDirectory
             $lumenTrigger = New-ScheduledTaskTrigger -AtLogOn -User $UserSid
             $lumenPrincipal = New-ScheduledTaskPrincipal -UserId $UserSid -LogonType Interactive -RunLevel Highest
@@ -172,6 +175,12 @@ try {
             if ($lumenLegacyTask) { $lumenLegacyTaskChanged=$true;Unregister-ScheduledTask -TaskPath '\' -TaskName $lumenLegacyTaskName -Confirm:$false }
             $lumenSettings.autoStart=$true;$lumenSettings.elevatedStartup=$true;$lumenSettings.startupTaskName=$lumenTaskName
             $lumenSettings.approvedRuntimeRelease=$lumenRelease.Digest
+            if (-not $lumenOwnedRun.ContainsKey('Rayloom')) {
+                $ordinaryLauncher = Join-Path $lumenRoot 'runtime\Rayloom-Agent.exe'
+                $ordinaryCommand = (ConvertTo-LumenArgument $ordinaryLauncher) + ' --data ' + (ConvertTo-LumenArgument $DataDir)
+                New-ItemProperty -LiteralPath $lumenRegistryPath -Name 'Rayloom' -PropertyType String -Value $ordinaryCommand -Force | Out-Null
+                $lumenAddedRun=$true
+            }
         } else {
             if ($lumenExistingTask) { $lumenTaskChanged=$true;Unregister-ScheduledTask -TaskPath '\' -TaskName $lumenTaskName -Confirm:$false }
             if ($lumenLegacyTask) { $lumenLegacyTaskChanged=$true;Unregister-ScheduledTask -TaskPath '\' -TaskName $lumenLegacyTaskName -Confirm:$false }
@@ -179,6 +188,7 @@ try {
             $lumenSettings.approvedRuntimeRelease=$null
         }
         foreach ($name in $lumenOwnedRun.Keys) {
+            if ($Operation -eq 'Register' -and $name -eq 'Rayloom') { continue }
             Remove-ItemProperty -LiteralPath $lumenRegistryPath -Name $name
             $lumenRemovedRun += $name
         }
@@ -190,6 +200,7 @@ try {
         if ($lumenTaskChanged) { try { if ($lumenExistingXml) { Register-ScheduledTask -TaskPath '\' -TaskName $lumenTaskName -Xml $lumenExistingXml -Force | Out-Null } else { Unregister-ScheduledTask -TaskPath '\' -TaskName $lumenTaskName -Confirm:$false -ErrorAction SilentlyContinue } } catch { $lumenRollbackErrors += $_.Exception.Message } }
         if ($lumenLegacyTaskChanged) { try { Register-ScheduledTask -TaskPath '\' -TaskName $lumenLegacyTaskName -Xml $lumenLegacyXml -Force | Out-Null } catch { $lumenRollbackErrors += $_.Exception.Message } }
         if ($lumenSettingsChanged) { try { if ($null -ne $lumenOriginalSettings) { Write-LumenSettings $lumenOriginalSettings } else { Remove-Item -LiteralPath $lumenSettingsPath -Force } } catch { $lumenRollbackErrors += $_.Exception.Message } }
+        if ($lumenAddedRun) { try { Remove-ItemProperty -LiteralPath $lumenRegistryPath -Name 'Rayloom' } catch { $lumenRollbackErrors += $_.Exception.Message } }
         foreach ($name in $lumenRemovedRun) {
             try { Set-ItemProperty -LiteralPath $lumenRegistryPath -Name $name -Value $lumenOwnedRun[$name] }
             catch { $lumenRollbackErrors += $_.Exception.Message }

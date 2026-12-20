@@ -5,12 +5,8 @@ import { launcherLabels, launcherLocale, launcherLocales } from '../desktop/laun
 
 test('Windows preferred languages choose a supported regional language and script', () => {
   assert.equal(launcherLocale(['xx-YY', 'ru-RU']), 'ru');
-  assert.equal(launcherLocale(['ar-SA', 'en-US']), 'ar');
-  assert.equal(launcherLocale(['pt-BR']), 'pt');
-  assert.equal(launcherLocale(['zh-SG']), 'zh-Hans');
-  assert.equal(launcherLocale(['zh-HK']), 'zh-Hant');
-  assert.equal(launcherLocale(['zh-Hans-TW']), 'zh-Hans');
-  assert.equal(launcherLocale(['zh-Hant-CN']), 'zh-Hant');
+  assert.equal(launcherLocale(['ar-SA', 'en-US']), 'en');
+  assert.equal(launcherLocale(['pt-BR', 'ru-RU']), 'ru');
   assert.equal(launcherLocale(['invalid locale', 'sv-SE']), 'en');
 });
 

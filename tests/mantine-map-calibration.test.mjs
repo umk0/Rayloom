@@ -1,3 +1,5 @@
+import * as localizedErrors from '../shared/localized-errors.mjs';
+import * as locale from '../shared/locale.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -112,7 +114,7 @@ function harness(name,props,bridge={}){
   useEffect:(fn,deps)=>{const i=cursor++,previous=slots[i];if(!previous||!deps||deps.some((value,j)=>value!==previous.deps[j])){slots[i]={deps};effects.push(()=>{cleanups[i]?.();cleanups[i]=fn();});}}
  };
  const jsx=(type,props)=>({type,props}),ui=new Proxy({Tabs:{List:'Tabs.List',Tab:'Tabs.Tab'},Accordion:{Item:'Accordion.Item',Control:'Accordion.Control',Panel:'Accordion.Panel'},ScrollArea:{Autosize:'ScrollArea.Autosize'}},{get:(target,key)=>target[key]??String(key)});
- const modules={'react':hooks,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':ui,'lucide-react':new Proxy({},{get:(_,key)=>String(key)}),'./StudioControls':new Proxy({},{get:(_,key)=>String(key)}),'./MatrixEditor':{MatrixEditor:'MatrixEditor'},'./CalibrationWizard':{CalibrationWizard:'CalibrationWizard'},'./visual-map-session':sessionModule,'../types':{hex:n=>'#'+n.toString(16).padStart(6,'0'),rgb:value=>parseInt(value.slice(1),16)},'./spatial.css':{}};
+ const modules={'../../shared/localized-errors.mjs':localizedErrors,'./useLocale':{useTranslations:()=>locale.createTranslator('ru')},'../../shared/locale.mjs':locale,'react':hooks,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':ui,'lucide-react':new Proxy({},{get:(_,key)=>String(key)}),'./StudioControls':new Proxy({},{get:(_,key)=>String(key)}),'./MatrixEditor':{MatrixEditor:'MatrixEditor'},'./CalibrationWizard':{CalibrationWizard:'CalibrationWizard'},'./visual-map-session':sessionModule,'../types':{hex:n=>'#'+n.toString(16).padStart(6,'0'),rgb:value=>parseInt(value.slice(1),16)},'./spatial.css':{}};
  const exports={};vm.runInNewContext(transpile(name+'.tsx'),{exports,require:key=>{if(!(key in modules))throw Error('Unexpected import '+key);return modules[key];},window:{rayloom:bridge},setInterval:fn=>{timers.add(fn);return fn;},clearInterval:fn=>timers.delete(fn),document:{activeElement:null},console});
  const render=()=>{let tree,iteration=0;do{cursor=0;effects=[];changed=false;tree=exports[name](props());effects.forEach(effect=>effect());}while(changed&&++iteration<8);assert(iteration<8);return tree;};render.unmount=()=>cleanups.forEach(fn=>fn?.());render.tick=()=>timers.forEach(fn=>fn());return render;
 }

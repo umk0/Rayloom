@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Orthographic camera math. Distances are millimetres; zoom is pixels per mm.
+import {transform} from './spatial.mjs';
 export const MIN_ZOOM = 0.001;
 export const MAX_ZOOM = 32;
 const finite = (n, fallback = 0) => Number.isFinite(n) ? n : fallback;
@@ -46,6 +47,21 @@ export function boundsOfPoints(points) {
     bounds.minZ=Math.min(bounds.minZ,finite(p.z));bounds.maxZ=Math.max(bounds.maxZ,finite(p.z));
   }
   return bounds;
+}
+export function centerOfPoints(points) {
+  const b=boundsOfPoints(points);
+  return b?{x:(b.minX+b.maxX)/2,y:(b.minY+b.maxY)/2,z:(b.minZ+b.maxZ)/2}:{x:0,y:0,z:0};
+}
+export function poseAroundCenter(pose,changes,center) {
+  const next={...pose,...changes},before=transform(center,pose),after=transform(center,next);
+  for(const axis of ['x','y','z'])next[axis]=clamp(pose[axis]+before[axis]-after[axis],-100000,100000);
+  return next;
+}
+export function pointerRotation(previous,current,pivot) {
+  const before=Math.atan2(previous.y-pivot.y,previous.x-pivot.x);
+  const after=Math.atan2(current.y-pivot.y,current.x-pivot.x);
+  const difference=after-before;
+  return Math.atan2(Math.sin(difference),Math.cos(difference))*180/Math.PI;
 }
 export function screenBounds(points, camera, viewport, padding = 0) {
   const bounds=boundsOfPoints(points.map(p=>projectPoint(p,camera,viewport)));

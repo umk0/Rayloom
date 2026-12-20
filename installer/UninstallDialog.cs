@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 using System;
 using System.Drawing;
-using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -10,8 +10,6 @@ internal static class UninstallDialog {
     private static readonly Color TextColor = Color.FromArgb(244, 245, 239);
     private static readonly Color Muted = Color.FromArgb(181, 190, 185);
     private static readonly Color Accent = Color.FromArgb(219, 255, 105);
-    private static readonly bool Russian = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
-    private static string T(string ru, string en) { return Russian ? ru : en; }
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
@@ -20,13 +18,15 @@ internal static class UninstallDialog {
     private static int Main(string[] args) {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        string error = args.Length == 1 ? args[0] : "";
-        bool confirm = error == "";
+        string action = args.Length > 0 ? args[0] : "confirm";
+        string install = args.Length > 1 ? args[1] : AppDomain.CurrentDomain.BaseDirectory;
+        var labels = NativeLocale.Load(Path.Combine(install, "current", "app"), NativeLocale.Profile(install), AppDomain.CurrentDomain.BaseDirectory);
+        bool confirm = action == "confirm";
         using (var form = new Form())
         using (var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
         using (var picture = icon.ToBitmap())
         using (var headingFont = new Font("Segoe UI", 13, FontStyle.Bold)) {
-            form.Text = T("Удаление Rayloom", "Uninstall Rayloom");
+            form.Text = labels.Get("uninstall.window", "Uninstall Rayloom");
             form.Icon = icon;
             form.ClientSize = new Size(404, 180);
             form.StartPosition = FormStartPosition.CenterScreen;
@@ -43,19 +43,19 @@ internal static class UninstallDialog {
                 Bounds = new Rectangle(24, 30, 48, 48), TabStop = false,
             };
             var title = new Label {
-                Text = confirm ? T("Удалить Rayloom?", "Uninstall Rayloom?") :
-                    T("Не удалось удалить Rayloom", "Could not uninstall Rayloom"),
+                Text = confirm ? labels.Get("uninstall.confirm", "Uninstall Rayloom?") :
+                    labels.Get("uninstall.error", "Could not uninstall Rayloom"),
                 Bounds = new Rectangle(88, 27, 292, 28), Font = headingFont,
             };
             var explanation = new Label {
-                Text = confirm ? T("Сцены и настройки сохранятся.", "Your scenes and settings will be kept.") : ErrorText(error),
+                Text = confirm ? labels.Get("uninstall.keepProfile", "Your scenes and settings will be kept.") : ErrorText(labels, action),
                 Bounds = new Rectangle(88, 60, 292, 62), ForeColor = Muted,
             };
             form.Controls.AddRange(new Control[] { mark, title, explanation });
 
             if (confirm) {
-                var no = AddButton(form, T("Нет", "No"), 204, DialogResult.No, false);
-                AddButton(form, T("Да", "Yes"), 296, DialogResult.Yes, true);
+                var no = AddButton(form, labels.Get("uninstall.no", "No"), 204, DialogResult.No, false);
+                AddButton(form, labels.Get("uninstall.yes", "Yes"), 296, DialogResult.Yes, true);
                 form.CancelButton = no;
                 form.AcceptButton = no;
                 form.ActiveControl = no;
@@ -84,16 +84,16 @@ internal static class UninstallDialog {
         return button;
     }
 
-    private static string ErrorText(string error) {
+    private static string ErrorText(NativeLocale labels, string error) {
         switch (error) {
             case "busy":
-                return T("Закройте Rayloom и фоновый движок, затем запустите удаление снова.",
+                return labels.Get("uninstall.busy",
                          "Quit Rayloom and its background engine, then try again.");
             case "startup":
-                return T("Не удалось отключить автозапуск. Проверьте разрешение Windows и попробуйте снова.",
+                return labels.Get("uninstall.startup",
                          "Could not disable startup. Check the Windows permission prompt and try again.");
             default:
-                return T("Проверьте, что Rayloom закрыт. Профиль сохранён.",
+                return labels.Get("uninstall.failed",
                          "Make sure Rayloom is closed. Your profile was kept.");
         }
     }

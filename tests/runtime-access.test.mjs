@@ -68,7 +68,7 @@ test('register grants startup before gracefully replacing an unelevated owner',a
  assert.equal(r.hardware.elevated,true);
  const register=f.calls.findIndex(c=>Array.isArray(c)&&c[0]==='Register');
  assert(register<f.calls.indexOf('shutdown'));
- assert.deepEqual(f.calls.find(c=>Array.isArray(c)&&c[0]==='reconnect'),['reconnect',{launch:true,previousPid:123}]);
+ assert.deepEqual(f.calls.find(c=>Array.isArray(c)&&c[0]==='reconnect'),['reconnect',{launch:true,previousPid:123,requireApproved:true}]);
 });
 test('confirmation waits for discovery and does not report ready before actual privilege confirmation',async()=>{
  const f=fixture({elevated:false,settings:{autoStart:false}});

@@ -3,8 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import {createHash,randomBytes} from 'node:crypto';
-import {spawn,execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {CoreClient} from './core-client.mjs';
 import {providerFile,providerStatus,bundledProviderStatus} from '../shared/sensor-provider.mjs';
@@ -14,6 +13,8 @@ import {runtimeLockEndpoint,receiveLines,authenticated,isLoopbackAddress} from '
 import {validateCanvasSource} from './canvas-source.mjs';
 import {runtimeDiagnostics} from './runtime-diagnostics.mjs';
 import {setBasicStartup} from './runtime-access.mjs';
+import {syncWindowsStartup} from './startup-registration.mjs';
+import {rememberDevices} from '../shared/remembered-devices.mjs';
 import {electronHostExecutable} from './electron-host.mjs';
 
 const argv=process.argv.slice(2),arg=(key,fallback)=>{const i=argv.indexOf(key);return i>=0?argv[i+1]??fallback:fallback;};
@@ -23,6 +24,12 @@ const read=(name,fallback)=>{try{return JSON.parse(fs.readFileSync(path.join(dat
 const write=(name,value)=>{const file=path.join(dataDir,name+'.json');fs.writeFileSync(file+'.agent.tmp',JSON.stringify(value,null,2));fs.renameSync(file+'.agent.tmp',file);};
 let settings={mode:'hardware',autoStart:false,continueOnClose:true,...read('app-settings',{})};
 let mode=arg('--mode',settings.mode);if(!['hardware','virtual'].includes(mode))mode='hardware';
+let rememberedHardware=rememberDevices(read('remembered-hardware',[]),[]);
+function rememberHardware(devices){
+ const next=rememberDevices(rememberedHardware,devices);
+ if(JSON.stringify(next)===JSON.stringify(rememberedHardware))return;
+ try{write('remembered-hardware',next);rememberedHardware=next;}catch(error){console.warn('Rayloom device history:',error.message);}
+}
 const instanceSuffix=createHash('sha256').update(dataDir.toLowerCase()).digest('hex').slice(0,24);
 const descriptor={version:2,transport:'tcp-loopback',pipe:'rayloom-runtime-'+instanceSuffix,token:randomBytes(32).toString('hex'),pid:process.pid,root};
 let core,studio,games,ready=false,restoring=false,error=null,changing=false,shuttingDown=false,canvasOwner=null,canvasSequence=0,canvasEpoch=0,outputEpoch=0,coreEpoch=0,pendingCalibration=null;
@@ -79,7 +86,13 @@ async function startCanvas(args,operation){
 async function startCore(){
  const epoch=++coreEpoch,operation=outputEpoch,ownedMode=mode,ownedStudio=studio,ownedGames=games,ownedCore=new CoreClient(root,path.join(dataDir,'native-'+mode),{virtual:mode==='virtual'});core=ownedCore;ready=false;restoring=true;error=null;
  const owns=()=>epoch===coreEpoch&&core===ownedCore&&!shuttingDown;
- try{await ownedCore.start();const deadline=Date.now()+90000;let detected=false;while(owns()&&Date.now()<deadline){const status=await ownedCore.call('status');if(status.pluginsReady&&status.detectionPercent>=100){detected=true;break;}await delay(200);}if(!owns())return;if(!detected)throw Error('Ядро не завершило обнаружение за 90 секунд');ready=true;
+ try{await ownedCore.start();const deadline=Date.now()+90000;let detected=false;while(owns()&&Date.now()<deadline){const status=await ownedCore.call('status');if(status.pluginsReady&&status.detectionPercent>=100){detected=true;break;}await delay(200);}if(!owns())return;if(!detected)throw Error('Ядро не завершило обнаружение за 90 секунд');
+  if(ownedMode==='hardware'){
+   try{const devices=await ownedCore.call('devices.list');if(owns())rememberHardware(devices);}
+   catch(error){console.warn('Rayloom device history:',error.message);}
+   if(!owns())return;
+  }
+  ready=true;
   const saved=read('playback-'+ownedMode,{});
   if(currentOutput(operation)){
    if(saved.kind==='studio')await ownedStudio.play(saved.config);
@@ -96,25 +109,41 @@ async function rememberNative(operation){
 }
 async function shutdown(){if(shuttingDown)return;shuttingDown=true;outputEpoch++;coreEpoch++;clearInterval(telemetryTimer);await stopCanvas();await studio.cancelCalibration({resume:false}).catch(()=>{});await studio.stop();await games.stop();await core.stop();for(const socket of connections)socket.destroy();server.close();instanceLock.close();legacyInstanceLock.close();try{if(read('runtime',{}).pid===process.pid)fs.unlinkSync(path.join(dataDir,'runtime.json'));}catch{}process.exit(0);}
 async function startupSetting(enabled){
+ if(process.env.RAYLOOM_LOCAL_PREVIEW==='1')throw Error('layout.probe.previewStartup');
  const launcher=path.join(root,'runtime','Rayloom-Agent.exe');
- const registry='HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
  settings={...settings,...read('app-settings',{})};
- settings=await setBasicStartup({settings,enabled,mode,platform:process.platform,launcherExists:fs.existsSync(launcher),write:value=>write('app-settings',value),execute:async value=>{
-  if(value)await promisify(execFile)('reg.exe',['ADD',registry,'/v','Rayloom','/t','REG_SZ','/d','"'+launcher+'" --data "'+dataDir+'"','/f'],{windowsHide:true});
-  else{try{await promisify(execFile)('reg.exe',['DELETE',registry,'/v','Rayloom','/f'],{windowsHide:true});}catch(e){if(e.code!==1)throw e;}}
- }});
+ settings=await setBasicStartup({settings,enabled,mode,platform:process.platform,launcherExists:fs.existsSync(launcher),write:value=>write('app-settings',value),execute:value=>syncWindowsStartup(root,dataDir,{enabled:value})});
 }
 const coreReads=new Set(['status','devices.list','plugins.list','hardware.status','diagnostics','profiles.list']);
 const coreCalls=new Set([...coreReads,'plugin.rpc','plugin.profile.get','plugin.profile.set','profiles.save-effects','devices.prepare','devices.restore','devices.frame','devices.flush','devices.animation.upload']);
 async function handle(socket,method,args={}){
  if(method==='hello')return {pid:process.pid,mode,ready:ready&&!restoring,transport:descriptor.transport,protectedRuntime:process.env.RAYLOOM_PROTECTED_RUNTIME==='1'};
  if(method==='sensor-provider.status')return bundledProviderStatus(root)??providerStatus(path.join(root,'core','release',providerFile));
- if(method==='snapshot')return error?{mode,error,devices:[],plugins:[]}:!ready||restoring?{starting:true,mode,devices:[],plugins:[]}:{mode,status:await core.call('status'),devices:await core.call('devices.list'),plugins:await core.call('plugins.list')};
+ if(method==='snapshot'){
+  const hardware=mode==='hardware',saved=hardware?{rememberedDevices:rememberedHardware}:{};
+  if(error)return {mode,error,devices:[],plugins:[],...saved};
+  if(!ready||restoring)return {starting:true,mode,devices:[],plugins:[],...saved};
+  const currentCore=core,status=await currentCore.call('status'),devices=await currentCore.call('devices.list'),plugins=await currentCore.call('plugins.list');
+  if(currentCore!==core)return {starting:true,mode,devices:[],plugins:[]};
+  if(hardware&&status.detectionPercent>=100)rememberHardware(devices);
+  return {mode,status,devices,plugins,...(hardware?{rememberedDevices:rememberedHardware}:{})};
+ }
  if(method==='runtime.state')return {pid:process.pid,corePid:core.child?.pid,ready:ready&&!restoring,error,mode,settings,memory:process.memoryUsage(),htmlRenderer:!!canvasOwner,canvasPid:canvasOwner?.child?.pid,engine:'Rayloom Engine',restoresLastProfile:true};
  if(method==='runtime.settings'){if(typeof args.settings?.autoStart==='boolean')await startupSetting(args.settings.autoStart);return handle(socket,'runtime.state');}
  if(method==='runtime.settings.reload'){settings={...settings,...read('app-settings',{})};return handle(socket,'runtime.state');}
  if(method==='runtime.diagnostics')return runtimeDiagnostics({dataDir,studioDir:studio.dir,root,mode,settings});
  if(method==='shutdown'){setTimeout(()=>void shutdown(),10);return true;}
+ if(method==='tray.quit'){
+  emit('tray.quit',true);
+  setTimeout(()=>void shutdown(),250);
+  return true;
+ }
+ if(method==='tray.pause'){
+  const operation=++outputEpoch;
+  await stopCanvas();await studio.stop();
+  if(currentOutput(operation))remember({kind:'stopped',game:games.state()});
+  emit('tray.pause',true);return true;
+ }
  if(method==='core'){
   if(!coreCalls.has(args.method))throw Error('Недопустимая команда ядра');if(!ready||restoring)throw Error('Ядро ещё запускается');
   const mutation=args.method==='plugin.profile.set'||(args.method==='plugin.rpc'&&!['catalog','scene.get','scene.validate','audio.status','config.get','gradient.read','screens','shaders','shader.read','diagnostics','blendModes','globals.get'].includes(args.params?.request?.method)),operation=mutation?++outputEpoch:outputEpoch;
@@ -172,6 +201,7 @@ async function handle(socket,method,args={}){
   finally{if(pendingCalibration===intent)pendingCalibration=null;}
  }
  if(m==='calibration.answer'||m==='calibration.step')return studio.answerCalibration(a);
+ if(m==='calibration.led.answer')return studio.answerLedCountProbe(a);
  if(m==='calibration.apply')return studio.applyCalibration(a);
  if(m==='calibration.cancel'){if(pendingCalibration&&!a.session)outputEpoch++;return studio.cancelCalibration(a);}
  if(m==='calibration.state')return studio.calibrationState(true);

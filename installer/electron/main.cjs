@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-const { app } = require('electron');
+const { app, dialog } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -26,6 +26,16 @@ function readRequest() {
     const match = line.match(/^(InstallDir|DataDir|SourceProfile|Operation|SetupPath)=(.*)$/);
     return match ? [[match[1], match[2]]] : [];
   }));
+}
+
+function canChooseProfile(request) {
+  if (updateRequest || request.SourceProfile || request.Operation) return false;
+  const local=process.env.LOCALAPPDATA;
+  if(!local||!path.isAbsolute(local))return false;
+  const profile=path.join(local,'Rayloom');
+  const existing=request.InstallDir||path.join(local,'Programs','Rayloom');
+  return !fs.existsSync(path.join(existing,'rayloom-install.json'))&&
+    (!fs.existsSync(profile)||fs.readdirSync(profile).length===0);
 }
 
 function getTaskbarDetails() {
@@ -141,16 +151,49 @@ if (checkPackage) {
   });
 } else if (!app.requestSingleInstanceLock()) app.exit(1);
 else app.whenReady().then(() => {
-  let launcher;
+  let launcher, sourceProfile, choosingFolder=false, installing=false;
+  const chooseProfile=canChooseProfile(readRequest());
+  const chooseFolder=async(view)=>{
+    if(choosingFolder||installing)return;
+    choosingFolder=true;
+    try{
+      const selected=await dialog.showOpenDialog(view,{properties:['openDirectory']});
+      if(selected.canceled)return;
+      const source=selected.filePaths[0];
+      const module=pathToFileURL(path.join(payload,'app','shared','profile-transfer.mjs'));
+      const {isProfileExport}=await import(module.href);
+      if(!isProfileExport(source)&&!fs.existsSync(path.join(source,'hardware','studio','layout.json'))){
+        launcher.error('Selected data directory is not an existing Rayloom profile');return;
+      }
+      sourceProfile=source;
+    }catch(error){launcher.error(error.message);return;}
+    finally{choosingFolder=false;}
+    await install();
+  };
   async function install() {
+    if(choosingFolder||installing)return;
+    installing=true;
     try {
       const version = JSON.parse(fs.readFileSync(path.join(payload, 'release.json'), 'utf8')).version;
-      const options = await selectInstallation(readRequest(), version);
+      const request=readRequest();
+      const options = await selectInstallation({...request,SourceProfile:sourceProfile??request.SourceProfile}, version);
       if (/[\r\n]/.test(options.installDir + options.dataDir)) throw Error('Installation paths cannot contain line breaks.');
+      launcher.useProfile(options.dataDir);
       launcher.update({ phase: options.phase, version });
       await checkStartupBeforeReplacement(options);
+      const installedApp=path.join(options.installDir,'current','app');
+      if(!fs.existsSync(path.join(options.dataDir,'runtime.json'))&&fs.existsSync(path.join(installedApp,'desktop','background-tray.mjs'))){
+        const trayModule=pathToFileURL(path.join(payload,'app','desktop','background-tray.mjs')).href;
+        const {stopWindowsTray}=await import(trayModule);
+        await stopWindowsTray(installedApp,options.dataDir);
+      }
       const result = await runRelease(options);
       await migrateBasicStartup(options, result.migrated).catch(error => console.warn(error.message));
+      const startupModule=path.join(installedApp,'desktop','startup-registration.mjs');
+      if(fs.existsSync(startupModule)){
+        const {syncWindowsStartup}=await import(pathToFileURL(startupModule).href);
+        await syncWindowsStartup(installedApp,options.dataDir).catch(error=>console.warn(error.message));
+      }
       fs.writeFileSync(resultFile, `\uFEFF[Rayloom]\r\nInstallDir=${options.installDir}\r\nDataDir=${options.dataDir}\r\nVersion=${result.version}\r\n`, { encoding: 'utf16le' });
       launcher.update({ phase: 'opening', version: result.version, progress: 1 });
       await delay(250);
@@ -160,7 +203,9 @@ else app.whenReady().then(() => {
       const damaged = /Release package manifest mismatch|Invalid release manifest/.test(error.message);
       console.error(error.message);
       launcher.error(error.message, { reason: busy ? 'busy' : damaged ? 'damaged' : undefined });
-    }
+    } finally {installing=false;}
   }
-  launcher = openLauncher({ phase: 'preparing', taskbar: getTaskbarDetails(), onReady: install, onRetry: install, onClose: () => app.exit(1) });
+  launcher = openLauncher({phase:chooseProfile?'chooseProfile':'preparing',taskbar:getTaskbarDetails(),
+    onReady:chooseProfile?undefined:install,onInstall:install,onImport:chooseFolder,
+    onRetry:chooseProfile?()=>{sourceProfile=undefined;}:install,onClose:()=>app.exit(1)});
 });

@@ -7,3 +7,8 @@
 .ray-port-actions .mantine-Button-root{flex-grow:1}
 .ray-port-empty{min-height:190px;justify-content:center;border:1px dashed var(--mantine-color-default-border);border-radius:var(--mantine-radius-md);padding:24px 12px;color:var(--mantine-color-dimmed)}
 @media(max-width:800px){.ray-devices-screen .ray-device-list .mantine-Accordion-content{padding-right:12px;padding-left:12px}}
+.ray-chain-preview { display: flex; gap: 4px; height: 10px; }
+.ray-chain-preview span { flex-basis: 0; min-width: 2px; border-radius: 2px; background: var(--rayloom-accent, #c5e879); }
+.ray-chain-preview span[data-alternate] { opacity: .48; }
+.ray-devices-screen .ray-device-save { top: 0; bottom: auto; }
+.ray-remembered-device { scroll-margin-block-start: 88px; }

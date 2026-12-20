@@ -25,17 +25,25 @@ async function open(platform, width, pendingFirstRun=false) {
     window.fixture = fixture;
     fixture.updateListeners=new Set();
     fixture.updateResult={status:'current'};
-    const empty = { version: 1, components: [], groups: [{ id: 'all', name: 'Всё пространство', members: [] }] };
+    fixture.layout = { version: 1, components: [], groups: [{ id: 'all', name: 'Всё пространство', members: [] }] };
+    fixture.devices = [];
+    fixture.rememberedDevices = [];
     window.rayloom = {
       platform,
+      locale: async choice => {
+        if(choice!==undefined)sessionStorage.setItem('test-locale',choice);
+        return {choice:sessionStorage.getItem('test-locale')??undefined,catalogs:JSON.parse(sessionStorage.getItem('test-catalog')??'{}')};
+      },
       snapshot: async () => ({
         mode: fixture.mode,
         status: { pluginsReady: true, virtual: fixture.mode === 'virtual', detectionPercent: 100 },
-        devices: [],
-        plugins: [{ id: 'org.openrgb.openrgbhardwaresyncplugin', loaded: true }],
+        devices: fixture.devices,
+        rememberedDevices: fixture.rememberedDevices,
+        plugins: ['effects','visualmap','hardwaresync','scheduler','httphook','e131receiver','skin']
+          .map(name=>({id:'org.openrgb.openrgb'+name+'plugin',loaded:true})),
       }),
       studio: async (method, options) => {
-        if(method==='runtime.status')return {ready:true,mode:fixture.mode,settings:{autoStart:false},hardware:{elevated:false}};
+        if(method==='runtime.status')return {ready:true,mode:fixture.mode,settings:{autoStart:!!fixture.staleApproval,elevatedStartup:!!fixture.staleApproval},startupApprovalCurrent:!fixture.staleApproval,hardware:{elevated:false}};
         if(method==='first-run.status')return {pending:fixture.firstRun};
         if(method==='first-run.complete'){
           fixture.firstRunChoices.push(options);
@@ -44,9 +52,14 @@ async function open(platform, width, pendingFirstRun=false) {
           sessionStorage.setItem('first-run-done','yes');
           return {pending:false};
         }
-        return { mode: fixture.mode, layout: empty, plugins: [], running: false };
+        if(method==='save')fixture.layout=options.layout;
+        if(method==='catalog')return {layouts:[],devices:[],sources:[]};
+        return { mode: fixture.mode, layout: fixture.layout, plugins: [], running: false };
       },
-      effects: async method => method === 'catalog' ? [] : {},
+      effects: async method => method === 'catalog' || method === 'blendModes' ? [] : method === 'scene.get' ? {version:2,Effects:[]} : method === 'globals.get' ? {fields:[],value:{}} : {},
+      effectPreview: async () => ({status:'unavailable'}),
+      scenes: async () => [],
+      canvas: async method => method==='list'?[]:{running:false,output:false},
       onUpdateAvailable: callback => {
         fixture.updateListeners.add(callback);
         return () => fixture.updateListeners.delete(callback);
@@ -57,6 +70,11 @@ async function open(platform, width, pendingFirstRun=false) {
         return {status:'opened'};
       },
       plugin: async id => {
+        if(id==='visual-map')return {maps:[{name:'Desk map',registered:false,map:{ctrl_zones:[],grid_settings:{w:32,h:18,grid_size:2,show_grid:true}}}],saved:[],gradients:[],presets:[]};
+        if(id==='scheduler')return {tasks:[],profiles:[],presets:{},running:false};
+        if(id==='http-hook')return {config:{ip:'127.0.0.1',port:6743,auto_start:false,hooks:[]},profiles:[],running:false};
+        if(id==='e131')return {config:{enable_multicast:true,enable_autostart:false,universes:[]},received:0,running:false};
+        if(id==='skin')return {name:'Rayloom',accent:'#b4f17b',background:'#101113',panel:'#191a1e',text:'#e9e9ed',load_at_startup:true};
         if (id !== 'hardware-sync') return {};
         if (!fixture.hostAvailable && fixture.mode === 'hardware') {
           throw Error("Error invoking remote method 'rayloom:plugin': Error: LibreHardwareMonitor provider is unavailable");
@@ -216,6 +234,8 @@ try {
   await languagePage.getByRole('combobox',{name:'Язык',exact:true}).click();
   await languagePage.getByRole('option',{name:'English',exact:true}).click();
   await languagePage.getByRole('heading',{name:'Updates',exact:true}).waitFor();
+  await languagePage.getByRole('heading',{name:'Background operation',exact:true}).waitFor();
+  if(evidence)await languagePage.screenshot({path:path.join(evidence,'settings-english.png')});
   await languagePage.reload();
   await languagePage.locator('.studio-nav').getByRole('button',{name:'Settings',exact:true}).waitFor();
   assert.equal(await languagePage.locator('html').getAttribute('lang'),'en');
@@ -230,6 +250,100 @@ try {
   await languagePage.getByRole('button',{name:'View release on GitHub'}).click();
   assert.ok(await languagePage.evaluate(()=>window.fixture.actions.includes('open-release')));
   console.log('PASS stable release notification offers the correct action for a portable copy');
+
+  await languagePage.reload();
+  const languageNav = languagePage.locator('.studio-nav');
+  await languageNav.getByRole('button',{name:'My lighting',exact:true}).click();
+  await languagePage.getByRole('button',{name:'All effects',exact:true}).click();
+  await languagePage.getByRole('dialog',{name:'All effects'}).getByRole('button',{name:'Aurora',exact:true}).waitFor();
+  if(evidence)await languagePage.screenshot({path:path.join(evidence,'effects-english.png'),animations:'disabled'});
+  await languagePage.keyboard.press('Escape');
+  await languageNav.getByRole('button',{name:'Scenes',exact:true}).click();
+  await languagePage.getByRole('button',{name:'Save current scene',exact:true}).waitFor();
+  await languageNav.getByRole('button',{name:'Extensions',exact:true}).click();
+  await languagePage.getByRole('heading',{name:'Sensor lighting',exact:true}).waitFor();
+  if(evidence)await languagePage.screenshot({path:path.join(evidence,'extensions-english.png')});
+  for(const [name,target,file] of [
+    ['Maps and gradients','Device space','map'],
+    ['Schedule','Add task','schedule'],
+    ['App events','Add hook','app-events'],
+    ['Network lighting','Automatic mapping','network'],
+    ['Appearance','Save theme','theme'],
+  ]){
+    await languagePage.getByRole('button',{name:'Configure '+name,exact:true}).click();
+    await languagePage.getByText(target,{exact:true}).first().waitFor();
+    if(file==='schedule'){
+      await languagePage.getByRole('button',{name:'Add task'}).click();
+      await languagePage.getByRole('heading',{name:'Task 1',exact:true}).waitFor();
+    }
+    if(evidence)await languagePage.screenshot({path:path.join(evidence,'extension-'+file+'-english.png')});
+    await languageNav.getByRole('button',{name:'Extensions',exact:true}).click();
+  }
+  await languagePage.getByRole('button',{name:'Configure Effect layers',exact:true}).click();
+  await languagePage.getByRole('tab',{name:'Saved scenes',exact:true}).waitFor();
+  if(evidence)await languagePage.screenshot({path:path.join(evidence,'native-scene-english.png')});
+  await languageNav.getByRole('button',{name:'Create',exact:true}).click();
+  await languagePage.getByRole('button',{name:'Help and examples',exact:true}).click();
+  await languagePage.getByRole('heading',{name:'Your first effect',exact:true}).waitFor();
+  if(evidence)await languagePage.screenshot({path:path.join(evidence,'canvas-help-english.png'),animations:'disabled'});
+  await languagePage.getByRole('button',{name:'Close help',exact:true}).click();
+  await languagePage.getByRole('heading',{name:'Your first effect',exact:true}).waitFor({state:'hidden'});
+  await languagePage.evaluate(()=>{
+    sessionStorage.setItem('test-catalog',JSON.stringify({fr:{name:'Français',messages:{settings:'Paramètres',language:'Langue',desk:'Mon bureau'}}}));
+    window.dispatchEvent(new Event('focus'));
+  });
+  await languageNav.getByRole('button',{name:'Settings',exact:true}).click();
+  await languagePage.getByRole('combobox',{name:'Language',exact:true}).click();
+  await languagePage.getByRole('option',{name:'Français',exact:true}).click();
+  await languageNav.getByRole('button',{name:'Paramètres',exact:true}).waitFor();
+  await languagePage.getByRole('heading',{name:'Updates',exact:true}).waitFor();
+  assert.equal(await languagePage.locator('html').getAttribute('lang'),'fr');
+  if(evidence)await languagePage.screenshot({path:path.join(evidence,'settings-external-catalog.png')});
+  console.log('PASS translated effect, scene and extension screens, plus an external catalog with English fallback');
+
+  const devices=await open('win32',1280);
+  const navigate=name=>devices.locator('.studio-nav').getByRole('button',{name,exact:true}).click();
+  await devices.evaluate(()=>{
+    window.fixture.devices=[{index:0,name:'RGB graphics card',vendor:'Rayloom test',serial:'gpu',location:'PCIe',type:1,
+      ledCount:10,zoneCount:1,colors:Array(10).fill(0x779900),zones:[{index:0,name:'ARGB port',type:1,startIndex:0,ledCount:10}]}];
+    window.fixture.rememberedDevices=[{index:-1,name:'ENE DRAM',vendor:'ENE',serial:'',location:'DIMM 1',type:4,ledCount:8,zoneCount:1,colors:[]}];
+    window.fixture.staleApproval=true;
+  });
+  await navigate('Устройства');
+  await devices.getByRole('button',{name:'Ранее подключённые'}).click();
+  await devices.getByText('ENE DRAM',{exact:true}).first().waitFor();
+  await devices.getByText('ENE DRAM',{exact:true}).first().scrollIntoViewIfNeeded();
+  if(evidence)await devices.screenshot({path:path.join(evidence,'devices-offline-memory.png')});
+  await devices.getByRole('button',{name:/Макет порта RGB graphics card/}).click();
+  const layout=devices.getByRole('dialog',{name:/Макет ·/});
+  await layout.getByText('Контур',{exact:true}).click();
+  const canvas=layout.getByRole('img',{name:'Редактор расположения LED'}).or(layout.locator('svg.rayloom-layout-svg'));
+  await canvas.click({position:{x:50,y:80}});
+  await canvas.click({position:{x:210,y:80}});
+  await canvas.click({position:{x:210,y:150}});
+  if(evidence)await devices.screenshot({path:path.join(evidence,'device-layout-path.png')});
+  await layout.getByRole('button',{name:'Применить форму',exact:true}).click();
+  await layout.getByRole('button',{name:'Применить макет',exact:true}).click();
+  await layout.waitFor({state:'hidden'});
+  const points=await devices.evaluate(()=>window.fixture.layout.components[0].points);
+  assert.equal(points.length,10);
+  assert.ok(new Set(points.map(point=>point.y)).size>1);
+  await devices.getByRole('button',{name:'Разделить цепочку',exact:true}).click();
+  const chain=devices.getByRole('dialog',{name:/Цепочка LED ·/});
+  await chain.getByRole('textbox',{name:'Название участка 1'}).fill('GPU edge strip');
+  await chain.getByRole('textbox',{name:'Название участка 2'}).fill('GPU logo');
+  if(evidence)await devices.screenshot({path:path.join(evidence,'device-chain.png')});
+  await chain.getByRole('button',{name:'Разделить цепочку',exact:true}).click();
+  await chain.waitFor({state:'hidden'});
+  await devices.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await devices.waitForFunction(()=>window.fixture.layout.components.length===2);
+  assert.deepEqual(await devices.evaluate(()=>window.fixture.layout.components.map(c=>[c.name,c.points.map(p=>p.led)])),[
+    ['GPU edge strip',[0,1,2,3,4]],['GPU logo',[5,6,7,8,9]],
+  ]);
+  await navigate('Настройки');
+  await devices.getByRole('button',{name:'Подтвердить доступ к памяти',exact:true}).waitFor();
+  if(evidence)await devices.screenshot({path:path.join(evidence,'settings-memory-approval.png')});
+  console.log('PASS current source: remembered RAM, custom GPU path, two devices on a single LED chain and expired memory approval');
 
   const mac = await open('darwin', 1100, true);
   const macTitlebar = await titlebar(mac);

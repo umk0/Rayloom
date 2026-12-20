@@ -86,12 +86,13 @@ public static class LumenElevationRequest {
     $lumenProcess=$null
     while ($lumenWatch.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         if ($lumenElevation.IsCompleted -and -not $lumenProcess) { $lumenProcess=$lumenElevation.GetAwaiter().GetResult() }
+        $lumenExited = $lumenProcess -and $lumenProcess.HasExited
         if (Test-Path -LiteralPath $lumenResultPath -PathType Leaf) {
             $lumenResult = [IO.File]::ReadAllText($lumenResultPath) | ConvertFrom-Json
             $lumenCompleted=$true;Return-LumenStatus $lumenResult
             if (-not $lumenResult.ok) { exit 1 };return
         }
-        if ($lumenProcess -and $lumenProcess.HasExited) { throw ('Повышенный процесс завершился без результата, код ' + $lumenProcess.ExitCode) }
+        if ($lumenExited) { throw ('Повышенный процесс завершился без результата, код ' + $lumenProcess.ExitCode) }
         Start-Sleep -Milliseconds 100
     }
     # Removing the live request also prevents a late UAC approval from applying

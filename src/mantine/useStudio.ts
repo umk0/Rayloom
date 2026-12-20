@@ -6,7 +6,11 @@ import {dedupeDevices} from '../../shared/device-dedup.mjs';
 import {isComponentAvailable} from '../../shared/device-visibility.mjs';
 import {normalizeSceneConfig,SCENE_DEFAULTS} from '../../shared/scene-config.mjs';
 import {StudioHydration} from '../../shared/studio-hydration.mjs';
-import {validateDeviceLayoutPoints} from '../../shared/device-layouts.mjs';
+import {splitLedChain,validateDeviceLayoutPoints} from '../../shared/device-layouts.mjs';
+import {portLedAddresses,validatePortLedMap} from '../../shared/port-led-map.mjs';
+import {createTranslator} from '../../shared/locale.mjs';
+import {localizeError} from '../../shared/localized-errors.mjs';
+import type {LocaleTranslator} from './useLocale';
 
 const pointSignature=(points:Component['points'])=>JSON.stringify(points.map(p=>[p.led,p.x,p.y,p.z]).sort((a,b)=>a[0]-b[0]));
 const sameComponentGeometry=(a:Component,b:Component)=>a.deviceKey===b.deviceKey&&a.zone===b.zone&&a.source===b.source&&(a.points===b.points||pointSignature(a.points)===pointSignature(b.points));
@@ -16,7 +20,9 @@ export const cleanError=(value:unknown)=>String(value instanceof Error?value.mes
 
 // The view owns drafts; the background agent owns playback. Polls hydrate once,
 // and never replace a local edit or an in-flight action's newer revision.
-export function useStudio(){
+export function useStudio(t:LocaleTranslator=createTranslator('ru')){
+ const translation=useRef(t);translation.current=t;
+ const describeError=(error:unknown)=>localizeError(error,translation.current);
  const [snapshot,setSnapshot]=useState<Snapshot>({devices:[],plugins:[],starting:true});
  const [state,setState]=useState<any>(null),[layout,setLayout]=useState<Layout>(emptyLayout);
  const [config,setConfigState]=useState<any>(initialConfig),[catalog,setCatalog]=useState<Description[]>([]);
@@ -63,7 +69,7 @@ export function useStudio(){
    if(!alive.current||(snap.mode&&s.mode&&snap.mode!==s.mode))return;
    const next=hydration.current.observe({...s,mode:s.mode??snap.mode},poll);if(next.stale)return;const epoch=hydration.current.epoch;
    if(next.modeChanged){catalogLoaded.current=false;setCatalog([]);setSelected('');setConfig(initialConfig);setDirty(false);setNativeRunning(false);previewRef.current=null;}
-   if(next.configError)setNotice(cleanError(next.configError));
+   if(next.configError)setNotice(describeError(next.configError));
    const preview=previewRef.current;
    if(s.running&&preview&&Date.now()-preview.at<1500){const byDevice=new Map(preview.devices.map(d=>[d.deviceKey,d.pixels]));snap.devices=snap.devices.map(d=>{const pixels=byDevice.get(deviceKey(d));if(!pixels)return d;const colors=[...d.colors];for(const [index,color] of pixels)if(index>=0&&index<colors.length)colors[index]=color;return {...d,colors};});}
    setSnapshot(snap);setState(s);if(next.layout){layoutRef.current=next.layout;setLayout(next.layout);}if(next.config)setConfig(next.config);
@@ -78,30 +84,31 @@ export function useStudio(){
  useEffect(()=>{
   alive.current=true;let stopped=false,frame=0,pending:{devices:{deviceKey:string;pixels:[number,number][]}[]}|null=null;
   const unsubscribe=window.rayloom.onPreview?.(payload=>{pending=payload;previewRef.current={...payload,at:Date.now()};if(frame)return;frame=requestAnimationFrame(()=>{frame=0;const current=pending;if(!current||stopped)return;const byDevice=new Map(current.devices.map(d=>[d.deviceKey,d.pixels]));setSnapshot(previous=>({...previous,devices:previous.devices.map(device=>{const pixels=byDevice.get(deviceKey(device));if(!pixels)return device;const colors=[...device.colors];for(const [index,color] of pixels)if(index>=0&&index<colors.length)colors[index]=color;return {...device,colors};})}));});});
-  const tick=async()=>{try{if(!stopped)await refresh();}catch(e){if(!stopped)setNotice(cleanError(e));}};void tick();const timer=setInterval(()=>void tick(),500);
+  const tick=async()=>{try{if(!stopped)await refresh();}catch(e){if(!stopped)setNotice(describeError(e));}};void tick();const timer=setInterval(()=>void tick(),500);
   return()=>{alive.current=false;stopped=true;clearInterval(timer);unsubscribe?.();if(frame)cancelAnimationFrame(frame);};
  },[]);
- async function run(fn:()=>Promise<any>,message?:string){if(busyRef.current)return;busyRef.current=true;setBusy(true);try{const result=await fn();if(message)setNotice(message);await refresh();return result;}catch(e){setNotice(cleanError(e));}finally{busyRef.current=false;setBusy(false);}}
+ async function run(fn:()=>Promise<any>,message?:string){if(busyRef.current)return;busyRef.current=true;setBusy(true);try{const result=await fn();if(message)setNotice(message);await refresh();return result;}catch(e){setNotice(describeError(e));}finally{busyRef.current=false;setBusy(false);}}
  const save=async()=>{const pending=layoutRef.current;await window.rayloom.studio('save',{layout:pending,resume:true});if(layoutRef.current===pending)setDirty(false);};
  const applyDeviceLayout=async(id:string,points:Component['points'],expectedPoints:Component['points'],source:string):Promise<void>=>{
-  if(busyRef.current)throw Error('Дождитесь завершения текущего действия и примените форму ещё раз.');
+  if(busyRef.current)throw Error(t('studio.geometryBusy'));
   busyRef.current=true;setBusy(true);
   try{
    const base=layoutRef.current,epoch=hydration.current.epoch,component=base.components.find(c=>c.id===id),revision=geometryRevisions.current.get(id)??0;
-   if(!component)throw Error('Этот компонент больше не существует. Выберите устройство заново.');
-   const expected=validateDeviceLayoutPoints(expectedPoints,component.points);
-   if(pointSignature(component.points)!==pointSignature(expected))throw Error('Форма компонента изменилась после открытия редактора. Новые локальные правки сохранены; откройте редактор заново.');
-   const validated=validateDeviceLayoutPoints(points,component.points);
+   if(!component)throw Error(t('studio.geometryGone'));
+   if(pointSignature(component.points)!==pointSignature(expectedPoints))throw Error(t('studio.geometryChanged'));
+   const device=snapshot.devices.find(item=>deviceKey(item)===component.deviceKey);
+   const addresses=portLedAddresses(base,component,device);
+   const validated=addresses.length?validatePortLedMap(points,addresses):validateDeviceLayoutPoints(points,component.points);
    const next:Layout={...base,components:base.components.map(c=>c.id===id?{...c,points:validated,source}:c)};
    const result=await window.rayloom.studio('save',{layout:next,resume:true});
    // A cancelled engine save can return a state snapshot without throwing.
    // Confirm the complete saved draft before clearing its dirty marker.
-   if(JSON.stringify(result?.layout)!==JSON.stringify(next))throw Error('Движок не подтвердил сохранение формы. Правки в редакторе сохранены; попробуйте ещё раз.');
-   if(hydration.current.epoch!==epoch||!alive.current)throw Error('Форма записана для прежнего режима. Новые локальные правки сохранены; текущий режим не изменён.');
+   if(JSON.stringify(result?.layout)!==JSON.stringify(next))throw Error(t('studio.geometryNotSaved'));
+   if(hydration.current.epoch!==epoch||!alive.current)throw Error(t('studio.geometryOtherMode'));
    const current=layoutRef.current,local=current.components.find(c=>c.id===id);
    if(!local||(geometryRevisions.current.get(id)??0)!==revision||!sameComponentGeometry(component,local)){
     setDirty(true);
-    throw Error('Форма записана, но компонент был изменён во время сохранения. Новые локальные правки сохранены — примените их отдельно.');
+    throw Error(t('studio.geometryEditRace'));
    }
    if(current===base){adoptLayout(next);return;}
    // Rename, pose, group, calibration and newly discovered devices stay local.
@@ -112,9 +119,9 @@ export function useStudio(){
   // A named scene is a snapshot, not a command to change live lighting.
   const saved={name,layout:structuredClone(layoutRef.current),config:normalizeSceneConfig(configRef.current)};
   await window.rayloom.studio('scene.save',{...saved,replace});return saved;
- },'Сцена сохранена');
+ },t('studio.sceneSaved'));
  const removeGroup=async(id:string)=>{
-  if(id==='all')throw Error('Группу «Всё пространство» нельзя удалить.');
+  if(id==='all')throw Error(t('studio.cannotRemoveAll'));
   const before=layoutRef.current,removed=before.groups.find(group=>group.id===id),epoch=hydration.current.epoch;if(!removed)return;
   edit({...before,groups:before.groups.filter(group=>group.id!==id)});
   try{
@@ -127,12 +134,21 @@ export function useStudio(){
    throw error;
   }
  };
- const play=()=>run(async()=>{const next=normalizeSceneConfig(config,state?.current??initialConfig);editConfig(next);const pending=hydration.current.token();if(dirty)await save();const result=await window.rayloom.studio('play',{config:next});if(result?.current&&hydration.current.isCurrent(pending))setConfig(result.current);setNativeRunning(false);},'Подсветка настроена');
- const stop=()=>run(async()=>{if(nativeRunning)await window.rayloom.effects('stop');await window.rayloom.studio('stop');setNativeRunning(false);},'Подсветка приостановлена');
- const identify=async(id:string,led?:number,color?:number)=>{const pending=dirty?layoutRef.current:null;const result=await window.rayloom.studio('identify',{component:id,...(led===undefined?{}:{led}),...(color===undefined?{}:{color}),...(pending?{layout:pending}:{})});if(result!==true)throw Error('Проверка порта прервана. Запустите её ещё раз.');if(pending===layoutRef.current)setDirty(false);};
+ const play=()=>run(async()=>{const next=normalizeSceneConfig(config,state?.current??initialConfig);editConfig(next);const pending=hydration.current.token();if(dirty)await save();const result=await window.rayloom.studio('play',{config:next});if(result?.current&&hydration.current.isCurrent(pending))setConfig(result.current);setNativeRunning(false);},t('studio.playing'));
+ const stop=()=>run(async()=>{if(nativeRunning)await window.rayloom.effects('stop');await window.rayloom.studio('stop');setNativeRunning(false);},t('studio.paused'));
+ const identify=async(id:string,led?:number,color?:number)=>{const pending=dirty?layoutRef.current:null;const result=await window.rayloom.studio('identify',{component:id,...(led===undefined?{}:{led}),...(color===undefined?{}:{color}),...(pending?{layout:pending}:{})});if(result!==true)throw Error(t('studio.identifyInterrupted'));if(pending===layoutRef.current)setDirty(false);};
+ const identifyPort=async(id:string,led?:number)=>{
+  const result=await window.rayloom.studio('identify',{component:id,led,port:led===undefined,previewOnly:true,layout:layoutRef.current});
+  if(result!==true)throw Error(t('studio.identifyInterrupted'));
+ };
  const split=(component:Component,part:Component)=>{const current=layoutRef.current,remaining=component.points.filter(p=>!part.points.some(q=>q.led===p.led));edit({...current,components:[...current.components.map(c=>c.id===component.id?{...c,points:remaining}:c),part],groups:current.groups.map(group=>group.id!=='all'&&group.members.includes(component.id)?{...group,members:[...new Set([...group.members,part.id])]}:group)});setSelected(part.id);};
+ const configureChain=(expected:Component,segments:{name:string;count:number}[])=>{
+  const current=layoutRef.current,component=current.components.find(item=>item.id===expected.id);
+  if(busyRef.current||!component||!sameComponentGeometry(component,expected))throw Error('layout.chain.missing');
+  edit(splitLedChain(current,expected.id,segments,()=>`${expected.id}/chain/${crypto.randomUUID()}`) as Layout);
+ };
  const changeMode=(mode:string)=>run(async()=>{await window.rayloom.studio('mode',{mode});hydration.current.reset(mode);catalogLoaded.current=false;lastNativePoll.current=0;previewRef.current=null;setCatalog([]);setSelected('');setConfig(initialConfig);layoutRef.current=emptyLayout;setLayout(emptyLayout);setState(null);setDirty(false);setNativeRunning(false);setSnapshot({starting:true,mode,devices:[],plugins:[]});});
- const loadScene=(name:string)=>run(async()=>{hydration.current.editConfig();const token=hydration.current.token(),pending=layoutRef.current;const next=await window.rayloom.studio('scene.load',{name});if(hydration.current.epoch!==token.epoch)return false;if(!hydration.current.isCurrent(token)||layoutRef.current!==pending){setDirty(true);setNotice('Сцена загружена в движок. Новые правки в редакторе сохранены — примените их, когда будете готовы.');return false;}adoptLayout(next.layout);setConfig(normalizeSceneConfig(next.config));setNotice('Сцена загружена. Примените её, когда будете готовы.');return true;});
+ const loadScene=(name:string)=>run(async()=>{hydration.current.editConfig();const token=hydration.current.token(),pending=layoutRef.current;const next=await window.rayloom.studio('scene.load',{name});if(hydration.current.epoch!==token.epoch)return false;if(!hydration.current.isCurrent(token)||layoutRef.current!==pending){setDirty(true);setNotice(t('studio.sceneLoadRace'));return false;}adoptLayout(next.layout);setConfig(normalizeSceneConfig(next.config));setNotice(t('studio.sceneLoaded'));return true;});
  const toggleDevice=(key:string,enabled:boolean)=>run(async()=>{
   const pending=layoutRef.current,epoch=hydration.current.epoch,revisions=new Map(enabledRevisions.current);
   const next={...pending,components:pending.components.map(c=>c.deviceKey===key?{...c,enabled}:c)};
@@ -145,19 +161,21 @@ export function useStudio(){
     const saved=confirmed.get(c.id);
     return c.deviceKey===key&&saved&&(enabledRevisions.current.get(c.id)??0)===(revisions.get(c.id)??0)?{...c,enabled:saved.enabled}:c;
    });
-   edit({...current,components});setNotice('Состояние устройства изменено. Новые правки в редакторе сохранены — примените их, когда будете готовы.');return;
+   edit({...current,components});setNotice(t('studio.deviceEditRace'));return;
   }
-  adoptLayout(result.layout);setNotice(enabled?'Устройство включено':'Устройство скрыто из пространства');
+  adoptLayout(result.layout);setNotice(enabled?t('studio.deviceEnabled'):t('studio.deviceHidden'));
  });
  const devices=dedupeDevices(snapshot.devices.filter(d=>d.serial!=='VISUAL_MAP_VISUAL_CONTROLLER_SERIAL')),liveDevices=new Map(devices.map(d=>[deviceKey(d),d]));
- const rememberedDevices=Array.from(new Map(layout.components.filter(c=>!liveDevices.has(c.deviceKey)).map(c=>[c.deviceKey,{...c.device,name:c.device.name??c.name,ledCount:0,colors:[],zoneCount:0,index:-1} as Device])).values());
+ const storedDevices=new Map<string,Device>(layout.components.map(c=>[c.deviceKey,{...c.device,name:c.device.name??c.name,ledCount:0,colors:[],zoneCount:0,index:-1} as Device]));
+ for(const device of snapshot.rememberedDevices??[])storedDevices.set(deviceKey(device),device);
+ const rememberedDevices=[...storedDevices].filter(([key])=>!liveDevices.has(key)).map(([,device])=>device);
  const ready=!!(!snapshot.starting&&!snapshot.error&&snapshot.status?.pluginsReady&&(snapshot.status?.detectionPercent??0)>=100);
  const selectedGroup=layout.groups.find(g=>g.id===config.group)??layout.groups[0];
- const visible=layout.components.filter(c=>c.enabled&&isComponentAvailable(c,liveDevices.get(c.deviceKey)));
+ const visible=layout.components.filter(c=>c.enabled&&c.points.length>0&&(!config.deviceKeys||config.deviceKeys.includes(c.deviceKey))&&isComponentAvailable(c,liveDevices.get(c.deviceKey)));
  const groupComponents=config.group==='all'?visible:visible.filter(c=>selectedGroup?.members.includes(c.id));
  const hasChanges=dirty||JSON.stringify(normalizeSceneConfig(config))!==JSON.stringify(state?.current);
  return {snapshot,state,layout,config,catalog,selected,setSelected,dirty,busy,notice,setNotice,ready,devices,liveDevices,rememberedDevices,groupComponents,hasChanges,nativeRunning,running:!!state?.running||nativeRunning,
-  edit,editConfig,setField,update,adoptLayout,run,save,applyDeviceLayout,saveScene,removeGroup,play,stop,identify,split,changeMode,loadScene,toggleDevice,refresh,
+  edit,editConfig,setField,update,adoptLayout,run,save,applyDeviceLayout,saveScene,removeGroup,play,stop,identify,identifyPort,split,configureChain,changeMode,loadScene,toggleDevice,refresh,
   alias:(d:Device)=>layout.deviceAliases?.[deviceKey(d)]??d.name,
   templates:[...(state?.templates??[]),...(state?.plugins??[]).flatMap((p:any)=>p.templates??[])]};
 }

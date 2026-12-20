@@ -72,7 +72,11 @@ The task name is derived from the current Windows SID and canonical profile
 path. It runs as the same interactive user at Highest. The worker validates
 the approved package manifest and copies its listed files to
 `%ProgramFiles%\Rayloom Runtime\<task>\<manifest hash>`. Only Administrators
-and SYSTEM have write access. The task uses the launcher in that directory.
+and SYSTEM have write access. The task starts the GUI-subsystem Rayloom agent
+from that directory. The agent runs the protected startup checks without a
+console window. The ordinary startup entry then opens the native tray once the
+background owner is ready. After updating a previously approved version, use
+**Confirm memory access** in Settings to replace the older logon action.
 Keep the original package accessible at the same path. If an update replaces
 its manifest, Rayloom Settings asks for approval for the new build. Opening
 the editor still starts the ordinary agent when the approval is out of date.

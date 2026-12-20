@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as layouts from '../shared/device-layouts.mjs';
+import {createTranslator} from '../shared/locale.mjs';
 
 const source=ts.transpileModule(readFileSync(new URL('../src/mantine/DeviceLayoutEditor.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const initial=()=>[{led:7,x:0,y:0,z:2},{led:2,x:10,y:0,z:3},{led:19,x:20,y:0,z:4}];
@@ -21,7 +22,7 @@ function harness({points=initial(),disabled=false,onIdentify,onChange}={}){
   let cursor=0,changed=false,effects=[],unmounted=false,lateWrites=0;const slots=[],calls=[];
   const react={useState(initial){const n=cursor++;if(!(n in slots))slots[n]=typeof initial==='function'?initial():initial;return [slots[n],value=>{if(unmounted)lateWrites++;const next=typeof value==='function'?value(slots[n]):value;if(!Object.is(next,slots[n]))changed=true;slots[n]=next;}];},useRef(initial){const n=cursor++;return slots[n]??(slots[n]={current:initial});},useEffect(effect,deps){const n=cursor++,old=slots[n];if(!old||deps.some((v,i)=>!Object.is(v,old.deps[i])))effects.push(()=>{old?.cleanup?.();slots[n]={deps,cleanup:effect()};});}};
   const ui=new Proxy({Accordion:{Item:'Accordion.Item',Control:'Accordion.Control',Panel:'Accordion.Panel'}},{get:(target,key)=>target[key]??String(key)}),jsx=(type,props)=>({type,props});
-  const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':ui,'lucide-react':ui,'./StudioControls':{NumericInput:'NumericInput'},'../../shared/device-layouts.mjs':layouts,'./device-layout-editor.css':{}};
+  const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':ui,'lucide-react':ui,'./StudioControls':{NumericInput:'NumericInput'},'./useLocale':{useTranslations:()=>createTranslator('ru')},'../../shared/device-layouts.mjs':layouts,'./device-layout-editor.css':{}};
   const exports={};vm.runInNewContext(source,{exports,require:name=>{if(!(name in modules))throw Error('Unexpected import '+name);return modules[name];},Set,Map,console});
   const captured=new Set(),svg={getBoundingClientRect:()=>({left:100,top:50,width:600,height:400}),setPointerCapture:id=>captured.add(id),hasPointerCapture:id=>captured.has(id),releasePointerCapture:id=>captured.delete(id)};
   const render=()=>{let tree,count=0;do{cursor=0;changed=false;effects=[];tree=exports.DeviceLayoutEditor({points,disabled,onIdentify,onChange:next=>{if(onChange)onChange(next);calls.push(next);points=next;}});find(tree,node=>node.type==='svg').props.ref.current=svg;for(const effect of effects.splice(0))effect();}while(changed&&++count<10);assert(count<10,'effects converge');return tree;};

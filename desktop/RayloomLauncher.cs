@@ -10,20 +10,21 @@ using System.Windows.Forms;
 class RayloomLauncher {
  [STAThread] static int Main(string[] args) {
   bool checkOnly=args.Length==1&&args[0]=="--check-only";
+  string root=AppDomain.CurrentDomain.BaseDirectory;
+  string application=Path.Combine(root,"app");
+  string data=null;
   try {
    if(args.Length!=0&&!checkOnly)throw new ArgumentException("Unknown launcher argument");
-   string root=AppDomain.CurrentDomain.BaseDirectory;
    string electron=Path.Combine(root,"electron","electron.exe");
-   string application=Path.Combine(root,"app");
    foreach(string file in new [] {electron,Path.Combine(application,"package.json"),Path.Combine(application,"dist","index.html"),Path.Combine(application,"core","release","Rayloom-Core.exe"),Path.Combine(application,"runtime","Rayloom-Agent.exe")})
-    if(!File.Exists(file))throw new FileNotFoundException("Rayloom installation is incomplete: "+file);
+    if(!File.Exists(file))throw new FileNotFoundException("Rayloom installation is incomplete",file);
    string profileFile=Path.Combine(Path.GetFullPath(Path.Combine(root,"..")),"profile-path.txt");
    string profile=File.Exists(profileFile)?File.ReadAllText(profileFile,Encoding.UTF8).Trim():null;
    if(profile!=null&&(profile.Length<4||!Path.IsPathRooted(profile)||profile.StartsWith(@"\\",StringComparison.Ordinal)))
     throw new InvalidDataException("Invalid Rayloom profile path");
    if(checkOnly)return 0;
    var start=new ProcessStartInfo(electron);
-   string data=profile??Environment.GetEnvironmentVariable("RAYLOOM_USER_DATA")??Environment.GetEnvironmentVariable("LUMEN_USER_DATA");
+   data=profile??Environment.GetEnvironmentVariable("RAYLOOM_USER_DATA")??Environment.GetEnvironmentVariable("LUMEN_USER_DATA");
    if(String.IsNullOrEmpty(data))data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Rayloom");
    Directory.CreateDirectory(data);
    string timestamp=DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss-fff",CultureInfo.InvariantCulture);
@@ -38,7 +39,15 @@ class RayloomLauncher {
    using(var child=Process.Start(start))if(child==null)throw new InvalidOperationException("Could not start Rayloom");
    return 0;
   } catch(Exception error) {
-   if(!checkOnly)MessageBox.Show(error.Message,"Rayloom",MessageBoxButtons.OK,MessageBoxIcon.Error);
+   if(!checkOnly){
+    var labels=NativeLocale.Load(application,data??NativeLocale.Profile(Path.GetFullPath(Path.Combine(root,".."))));
+    var missing=error as FileNotFoundException;
+    string message=missing!=null
+      ? labels.Get("native.incomplete","The Rayloom installation is incomplete.")+"\n\n"+missing.FileName
+      : error is InvalidDataException ? labels.Get("native.profilePath","The Rayloom profile path is invalid.")
+      : labels.Get("native.launchFailed","Could not start Rayloom.")+"\n\n"+error.Message;
+    MessageBox.Show(message,"Rayloom",MessageBoxButtons.OK,MessageBoxIcon.Error);
+   }
    return 1;
   }
  }

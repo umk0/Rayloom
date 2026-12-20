@@ -1,5 +1,5 @@
 type Rpc=(method:string,args?:any)=>Promise<any>;
-type Snapshot={data:any;index:number;selected:number;dirty:Set<number>;conflicts:Set<number>;structureConflict:boolean;busy:boolean;structural:boolean;error:string;message:string;background:any;gradientName:string;assetBusy:string};
+type Snapshot={data:any;index:number;selected:number;dirty:Set<number>;conflicts:Set<number>;structureConflict:boolean;busy:boolean;structural:boolean;error:string;message:string;background:any;gradientName:string|null;assetBusy:string};
 const sameMap=(a:any,b:any)=>JSON.stringify(a&&{name:a.name,map:a.map})===JSON.stringify(b&&{name:b.name,map:b.map});
 const message=(error:unknown)=>String(error instanceof Error?error.message:error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/,'');
 
@@ -18,7 +18,7 @@ export class VisualMapSession {
  private listeners=new Set<()=>void>();
  private baseline:any[]=[];
  private assetRevision=0;
- private snapshot:Snapshot={data:null,index:0,selected:0,dirty:new Set(),conflicts:new Set(),structureConflict:false,busy:false,structural:false,error:'',message:'',background:{type:'linear',angle:0,spread:0,x:1,y:1,colors:[{position:0,color:'#7568ff'},{position:1,color:'#b4f17b'}]},gradientName:'Мой градиент',assetBusy:''};
+ private snapshot:Snapshot={data:null,index:0,selected:0,dirty:new Set(),conflicts:new Set(),structureConflict:false,busy:false,structural:false,error:'',message:'',background:{type:'linear',angle:0,spread:0,x:1,y:1,colors:[{position:0,color:'#7568ff'},{position:1,color:'#b4f17b'}]},gradientName:null,assetBusy:''};
  getSnapshot=()=>this.snapshot;
  subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener);};};
  private publish(patch:Partial<Snapshot>){this.snapshot={...this.snapshot,...patch};this.listeners.forEach(listener=>listener());}

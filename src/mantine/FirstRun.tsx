@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Group,Modal,Stack,Text} from '@mantine/core';
 import type {LocaleTranslator} from './useLocale';
 import {cleanPanelError} from '../../shared/panel-session.mjs';
+import {localizeError} from '../../shared/localized-errors.mjs';
 
 export function FirstRun({mode,ready,t,dir}:{mode:string;ready:boolean;t:LocaleTranslator;dir:'ltr'|'rtl'}){
   const [opened,setOpened]=useState(false);
@@ -46,7 +47,7 @@ export function FirstRun({mode,ready,t,dir}:{mode:string;ready:boolean;t:LocaleT
         description={t('startupHelp')}/>
       {busy&&memory&&<Text size="sm" role="status">{t('permission')}</Text>}
       {!ready&&!busy&&(memory||autoStart)&&<Text size="sm" role="status">{t('wait')}</Text>}
-      {error&&<Alert color={/отмен/i.test(error)?'gray':'red'} role="alert">{error}</Alert>}
+      {error&&<Alert color={/отмен|cancel/i.test(error)?'gray':'red'} role="alert">{localizeError(error,t)}</Alert>}
       <Group justify="space-between">
         <Button variant="subtle" color="gray" disabled={busy} onClick={()=>void complete(true)}>{t('skip')}</Button>
         <Button loading={busy} disabled={!ready&&(memory||autoStart)} onClick={()=>void complete()}>{t('continue')}</Button>

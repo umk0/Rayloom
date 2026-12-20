@@ -163,6 +163,24 @@ test('all channel permutations keep independent R G B values and component gain'
  assert.equal(calibrateColor(0xffffff,{channelOrder:'RGB',brightness:50}),0x808080);
 });
 
+test('LED count probe advances within the selected port and restores output at the first no',async()=>{
+ const f=await fixture(),device=f.core.device,before=[...device.colors];
+ device.zones=[{index:0,startIndex:0,ledCount:4},{index:1,startIndex:4,ledCount:8}];
+ const layout=discoverLayout([device]).layout,component=layout.components[1];
+ component.points=[];
+ try{
+  const first=await f.studio.beginCalibration({component:component.id,layout,ledCountProbe:true});
+  assert.equal(first.total,8);
+  assert.deepEqual(device.colors.map((color,index)=>color?index:-1).filter(index=>index!==-1),[4]);
+  const second=await f.studio.answerLedCountProbe({session:first.session,count:0,lit:true});
+  assert.deepEqual(device.colors.map((color,index)=>color?index:-1).filter(index=>index!==-1),[5]);
+  await assert.rejects(f.studio.answerLedCountProbe({session:first.session,count:0,lit:true}),/stale/);
+  const result=await f.studio.answerLedCountProbe({session:second.session,count:1,lit:false});
+  assert.deepEqual(result.addresses,[4]);assert.deepEqual(device.colors,before);
+  assert.equal(f.studio.calibrationState(),null);assert.deepEqual(f.studio.getLayout(),f.layout);
+ }finally{await f.close();}
+});
+
 test('guided calibration infers all six wire permutations and rejects ambiguous answers',()=>{
  for(const wiring of CHANNEL_ORDERS){
   const correction=inferChannelOrder([...wiring]);

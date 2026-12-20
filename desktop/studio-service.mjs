@@ -14,6 +14,7 @@ import {calibrateColor,normalizeCalibration,logicalColor,inferChannelOrder,CALIB
 import {loadSdkPacks} from './sdk-packs.mjs';
 import {projectSampleIndices,renderSpatialFrame} from './frame-renderer.mjs';
 import {bakeDeviceAnimation,deviceAnimationCapability,supportsPerKeyStreaming} from './device-animation.mjs';
+import {portLedAddresses} from '../shared/port-led-map.mjs';
 
 const emptyMetrics=()=>({targetFps:60,achievedFps:0,frameMs:0,renderMs:0,sendMs:0,droppedFrames:0,frames:0,kind:'idle',sourceFps:0,sourceFrames:0});
 
@@ -69,7 +70,7 @@ export class StudioService {
      const devices=new Map(this.diagnosticDevices(await this.getCore().call('devices.list')).map(d=>[deviceKey(d),d]));
      if(generation!==this.generation)return this.state();
      const group=saved.groups.find(g=>g.id===previous.group);
-     const points=group?worldPoints(saved,group.id):[];
+     const points=group?worldPoints(saved,group.id,previous.deviceKeys):[];
      const validComponents=new Set(saved.components.filter(c=>c.enabled&&devices.has(c.deviceKey)&&c.points.every(p=>p.led<devices.get(c.deviceKey).ledCount)).map(c=>c.id));
      const livePoints=points.filter(p=>validComponents.has(p.component));
      const retained=new Set(livePoints.map(p=>p.deviceKey+'\0'+p.led));
@@ -260,7 +261,7 @@ export class StudioService {
  validateScene(config){
   const layout=validateLayout(this.getLayout());
   if(!layout.groups.some(g=>g.id===config.group))throw Error('Эта группа удалена. Выберите другую группу.');
-  const points=worldPoints(layout,config.group);if(!points.length)throw Error('Добавьте устройства в выбранную группу.');
+  const points=worldPoints(layout,config.group,config.deviceKeys);if(!points.length)throw Error('Добавьте устройства в выбранную группу.');
   const effect=this.plugins.flatMap(p=>p.effects.map(e=>({key:p.id+'/'+e.id,value:e}))).find(e=>e.key===config.effect)?.value;
   if(!config.effect.startsWith('openrgb:')&&!config.effect.startsWith('canvas:')&&!BUILTIN_EFFECTS.some(e=>e.id===config.effect)&&!effect)throw Error('Эффект не найден. Выберите его в библиотеке.');
   if(effect)normalizeEffectParameterValues(effect.parameters??[],config.effectParameters?.[config.effect]??{});
@@ -425,32 +426,64 @@ export class StudioService {
  calibrationState(heartbeat=false){
   const c=this.calibration;if(!c)return null;
   if(heartbeat&&!c.cancelled)this.renewCalibrationLease(c);
+  if(c.kind==='led-count')return {session:c.session,kind:c.kind,name:c.component.name,count:c.count??0,total:c.addresses?.length??0,expiresAt:c.expiresAt};
   return {session:c.session,component:c.component.id,name:c.component.name,phase:c.phase,step:c.answers.length,probe:CALIBRATION_PROBES[Math.min(c.answers.length,2)],answers:[...c.answers],channelOrder:c.channelOrder??null,expiresAt:c.expiresAt};
  }
  renewCalibrationLease(c){
   clearTimeout(c.timer);const now=Date.now();c.expiresAt=Math.min(c.started+600000,now+(this.calibrationTimeoutMs??120000));
   c.timer=setTimeout(()=>{if(this.calibration===c)void this.cancelCalibration({session:c.session,resume:true,reason:'timeout'}).catch(error=>{this.error='Не удалось восстановить подсветку после калибровки: '+error.message;});},Math.max(1,c.expiresAt-now));c.timer.unref?.();
  }
- async beginCalibration({component:componentId,layout}={}){
+ async beginCalibration({component:componentId,layout,ledCountProbe=false}={}){
   if(this.calibration||this.identification)throw Error('Сначала завершите текущую проверку подсветки.');
   const saved=structuredClone(validateLayout(layout??this.getLayout())),component=saved.components.find(c=>c.id===componentId);
-  if(!component||!component.points.length)throw Error('Выберите порт со светодиодами для калибровки.');
+  if(!component||(!ledCountProbe&&!component.points.length))throw Error('Выберите порт со светодиодами для калибровки.');
   const previous=this.running?structuredClone(this.current):null,generation=this.cancelOutput();
   return this.control(async()=>{
    if(generation!==this.generation)return null;
    const nativeBackup=previous?null:await this.captureNativeState();await this.stopOutput();
    if(generation!==this.generation)return null;
-   const c={session:randomUUID(),component,layout:saved,previous,nativeBackup,generation,started:Date.now(),answers:[],phase:'question',snapshot:[],cancelled:false};this.calibration=c;
+   const c={session:randomUUID(),kind:ledCountProbe?'led-count':'colors',component,layout:saved,previous,nativeBackup,generation,started:Date.now(),answers:[],phase:'question',snapshot:[],cancelled:false};this.calibration=c;
    try{
     await this.quietNative();
     const devices=await this.getCore().call('devices.list'),device=this.diagnosticDevices(devices).find(d=>deviceKey(d)===component.deviceKey);
     if(!device||component.points.some(p=>p.led>=device.ledCount))throw Error('Этот порт сейчас недоступен. Проверьте подключение устройства.');
     c.device=device;c.snapshot=this.captureDeviceColors(devices);
-    await this.blackoutDevices(c.snapshot);await this.showCalibrationProbe(c);this.renewCalibrationLease(c);return this.calibrationState();
+    if(ledCountProbe){
+     if(!supportsPerKeyStreaming(device))throw Error('layout.probe.unsupported');
+     c.addresses=portLedAddresses(saved,component,device);c.count=0;
+     if(!c.addresses.length)throw Error('layout.probe.unavailable');
+    }
+    await this.blackoutDevices(c.snapshot);
+    if(ledCountProbe)await this.showLedCountProbe(c);else await this.showCalibrationProbe(c);
+    this.renewCalibrationLease(c);return this.calibrationState();
    }catch(error){await this.finishCalibrationOutput({resume:true,reason:'error'});throw error;}
   });
  }
  requireCalibration(session){const c=this.calibration;if(!c||c.session!==session||c.cancelled)throw Error('Калибровка завершена или отменена. Начните её заново.');return c;}
+ async showLedCountProbe(c){
+  const devices=await this.getCore().call('devices.list');
+  const live=this.diagnosticDevices(devices).find(device=>deviceKey(device)===c.component.deviceKey);
+  const addresses=portLedAddresses(c.layout,c.component,live);
+  if(addresses.length!==c.addresses.length||addresses.some((led,index)=>led!==c.addresses[index]))throw Error('layout.probe.addressChanged');
+  const pixels=c.count>0?[[c.addresses[c.count-1],0]]:[];
+  pixels.push([c.addresses[c.count],0x383838]);
+  await this.getCore().call('devices.frame',{frames:[{device:identity(live),pixels}]});
+  await this.getCore().call('devices.flush');
+ }
+ answerLedCountProbe({session,count,lit}={}){
+  return this.control(async()=>{
+   const c=this.requireCalibration(session);
+   if(c.kind!=='led-count'||c.count!==count||typeof lit!=='boolean')throw Error('layout.probe.stale');
+   try{
+    if(lit)c.count++;
+    if(!lit||c.count===c.addresses.length){
+     const result={session,kind:c.kind,count:c.count,addresses:c.addresses.slice(0,c.count),finished:true};
+     await this.finishCalibrationOutput({resume:true,reason:'completed'});return result;
+    }
+    await this.showLedCountProbe(c);this.renewCalibrationLease(c);return this.calibrationState();
+   }catch(error){await this.finishCalibrationOutput({resume:true,reason:'error'});throw error;}
+  });
+ }
  async showCalibrationProbe(c){
   const raw={R:0x0000ff,G:0x00ff00,B:0xff0000},probe=CALIBRATION_PROBES[c.answers.length];
   // Ignore the previous channel correction: these questions measure raw routing.
@@ -458,7 +491,7 @@ export class StudioService {
  }
  answerCalibration({session,color}={}){
   return this.control(async()=>{
-   const c=this.requireCalibration(session);if(c.phase!=='question')throw Error('Ответы уже собраны. Примените коррекцию или начните заново.');
+   const c=this.requireCalibration(session);if(c.kind!=='colors'||c.phase!=='question')throw Error('Ответы уже собраны. Примените коррекцию или начните заново.');
    if(![...CALIBRATION_PROBES,'dark','mixed'].includes(color))throw Error('Выберите цвет, который видите на устройстве.');
    if(c.answers.includes(color))throw Error('Этот цвет уже был выбран. Для обычной RGB-коррекции должны получиться три разных цвета. Если цвета смешаны, выберите «Другой или смешанный».');
    try{
@@ -472,7 +505,7 @@ export class StudioService {
  }
  applyCalibration({session}={}){
   return this.control(async()=>{
-   const c=this.requireCalibration(session);if(c.phase!=='review'||!c.channelOrder)throw Error('Ответьте на три вопроса о цвете, прежде чем применять коррекцию.');
+   const c=this.requireCalibration(session);if(c.kind!=='colors'||c.phase!=='review'||!c.channelOrder)throw Error('Ответьте на три вопроса о цвете, прежде чем применять коррекцию.');
    const saved=structuredClone(c.layout),component=saved.components.find(p=>p.id===c.component.id);component.calibration={...normalizeCalibration(component.calibration),channelOrder:c.channelOrder};validateLayout(saved);this.write('layout',saved);
    await this.finishCalibrationOutput({resume:true,reason:'applied'});return this.state();
   });
@@ -505,7 +538,7 @@ export class StudioService {
   const nativeBackup=previous?null:await this.captureNativeState();
   await this.stopOutput();
   if(generation!==this.generation)return false;
-  if(options.layout)this.write('layout',options.layout);
+  if(options.layout&&!options.previewOnly)this.write('layout',options.layout);
   const token={component:component.id,cancelled:false,flash:0};this.identification=token;
   const task=(async()=>{
    let device,snapshot;
@@ -513,15 +546,19 @@ export class StudioService {
     await this.quietNative();
     const devices=await this.getCore().call('devices.list');device=this.diagnosticDevices(devices).find(d=>deviceKey(d)===component.deviceKey);
     if(!device)throw Error('Устройство отключено.');
-    if(index!==undefined&&!component.points.some(p=>p.led===index))throw Error('Выберите существующий LED.');
-    const points=index===undefined?component.points:component.points.filter(p=>p.led===index);
-    if(points.some(p=>p.led<0||p.led>=device.ledCount))throw Error('Диапазон LED выходит за пределы устройства.');
-    const color=options.color??(index===undefined?0x0000ff:0xffffff);
+    const raw=options.port===true||options.previewOnly===true;
+    const addresses=raw?portLedAddresses(options.layout??this.getLayout(),component,device):component.points.map(point=>point.led);
+    if(raw&&!supportsPerKeyStreaming(device))throw Error('layout.probe.unsupported');
+    if(index!==undefined&&!addresses.includes(index))throw Error('Выберите существующий LED.');
+    const leds=index!==undefined?[index]:options.port===true?addresses.slice(0,8):addresses;
+    if(!leds.length)throw Error('layout.probe.unavailable');
+    if(leds.some(led=>led<0||led>=device.ledCount))throw Error('Диапазон LED выходит за пределы устройства.');
+    const color=options.color??(raw?0x383838:index===undefined?0x0000ff:0xffffff);
     if(!Number.isInteger(color)||color<0||color>0xffffff)throw Error('Недопустимый цвет проверки.');
     snapshot=this.captureDeviceColors(devices);
     await this.blackoutDevices(snapshot);
     // Diagnostic flashes must remain visible even when the component is dimmed to zero.
-    const send=on=>this.getCore().call('devices.frame',{frames:[{device:identity(device),pixels:points.map(p=>[p.led,on?calibrateColor(color,{...calibration,brightness:100}):0])}]});
+    const send=async on=>{await this.getCore().call('devices.frame',{frames:[{device:identity(device),pixels:leds.map(led=>[led,on?calibrateColor(color,{...calibration,brightness:100}):0])}]});await this.getCore().call('devices.flush');};
     const wait=async ms=>{const until=performance.now()+ms;while(!token.cancelled&&performance.now()<until)await delay(Math.min(30,until-performance.now()));};
     const flashes=index===undefined?3:1,onMs=index===undefined?500:750,offMs=index===undefined?500:0;
     for(let i=0;i<flashes&&!token.cancelled;i++){token.flash=i+1;await send(true);await wait(onMs);if(token.cancelled)break;if(offMs){await send(false);await wait(offMs);}}

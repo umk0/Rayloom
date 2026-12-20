@@ -9,6 +9,28 @@ const points=(ids=[10,30,50])=>ids.map((led,index)=>({led,x:index*7+1,y:index*3+
 const component=()=>({id:'board/zone/1/part/front',name:'Front fans',device:{name:'Board',vendor:'Acme',serial:'123',location:'USB'},deviceKey:'Acme|Board|123',zone:1,source:'test',enabled:true,points:points([50,10,30]),pose:{x:11,y:12,z:13,rx:0,ry:0,rz:0,scale:1}});
 const layout=()=>({version:1,components:[component()],groups:[{id:'all',name:'All',members:[]}],scenes:[]});
 
+test('a GPU path follows its corners and keeps the original LED addresses and depth',()=>{
+ const target=points([50,10,30]);
+ const path=[{x:0,y:0},{x:20,y:0},{x:20,y:20}];
+ const forward=library.placePointsOnRoute(target,path),reversed=library.placePointsOnRoute(target,path,{reverse:true});
+ assert.deepEqual(forward.map(({led,x,y,z})=>[led,x,y,z]),[[50,20,20,3],[10,0,0,4],[30,20,0,5]]);
+ assert.deepEqual(reversed.map(({x,y})=>[x,y]),[[0,0],[20,20],[20,0]]);
+ assert.throws(()=>library.placePointsOnRoute(target,[path[0],path[0]]),/layout.route.invalid/);
+ const closed=library.placePointsOnRoute(target,path,{closed:true});
+ assert.equal(new Set(closed.map(({x,y})=>x+','+y)).size,3);
+});
+
+test('two LED devices on one port retain their wires, poses and group memberships',()=>{
+ const original=layout(),source=original.components[0];
+ original.groups.push({id:'desk',name:'Desk',members:[source.id]});
+ const next=library.splitLedChain(original,source.id,[{name:'Fan',count:2},{name:'Strip',count:1}],()=>'strip');
+ assert.deepEqual(next.components.map(part=>[part.name,part.zone,part.points.map(point=>point.led)]),[['Fan',1,[10,30]],['Strip',1,[50]]]);
+ assert.deepEqual(next.groups[1].members,[source.id,'strip']);
+ assert.deepEqual(next.components.map(part=>part.pose),[source.pose,source.pose]);
+ assert.equal(original.components.length,1);
+ assert.throws(()=>library.splitLedChain(original,source.id,[{name:'Fan',count:1},{name:'Strip',count:1}],()=>'strip'),/layout.chain.invalid/);
+});
+
 test('legacy point templates map wiring order to exact sparse target IDs without reordering the target',()=>{
   const target=component(),before=structuredClone(target),template={name:'Old custom',points:[{led:23,x:90,y:0},{led:4,x:10,y:0},{led:9,x:50,y:0}]};
   const result=library.remapTemplatePoints(template,target);

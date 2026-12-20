@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {useTranslations} from './mantine/useLocale';
 import {sampleBuiltin} from '../shared/builtin-effects.mjs';
 import {sampleEffect} from '../sdk/runtime.mjs';
 import {EffectPreviewQueue} from '../shared/effect-preview-queue.mjs';
@@ -8,9 +9,10 @@ export type PreviewSpec={id:string;source:'rayloom'|'lumen'|'openrgb'|'community
 type PreviewInput={kind:string;status:'idle'|'listening'|'silent'|'unavailable';deviceName?:string;peak?:number};
 type Frame={status:'ready'|'needs-input';width:number;height:number;colors:number[];reason?:string;frame?:number;input?:PreviewInput};
 export const nativePreviewQueue=new EffectPreviewQueue((method:string,args?:any)=>window.rayloom.effectPreview(method,args));
-const inputReasons:Record<string,string>={audio:'Нужен аудиосигнал','audio-hover':'Аудио · наведите для просмотра','audio-device':'Аудиоустройство недоступно',screen:'Нужен источник захвата экрана',image:'Выберите GIF-изображение',shader:'Выберите шейдер',layers:'Добавьте эффекты в слои',sequence:'Задайте последовательность',palette:'Задайте палитру'};
+const inputReasons:Record<string,string>={audio:'preview.needsAudio','audio-hover':'preview.hoverAudio','audio-device':'preview.noAudioDevice',screen:'preview.needsScreen',image:'preview.needsGif',shader:'preview.needsShader',layers:'preview.needsLayers',sequence:'preview.needsSequence',palette:'preview.needsPalette'};
 
 export function EffectPreview({effect,active,config,reducedMotion,onInactive}:{effect:PreviewSpec;active:boolean;config:any;reducedMotion:boolean;onInactive?:()=>void}){
+ const t=useTranslations();
  const {color,speed,scale=350,fps=60}=config,parametersKey=JSON.stringify(config.effectParameters?.[effect.id]??{});
  const definitionKey=JSON.stringify(effect.definition??null);
  const inactive=useRef(onInactive);inactive.current=onInactive;
@@ -43,13 +45,13 @@ export function EffectPreview({effect,active,config,reducedMotion,onInactive}:{e
      if(controller.signal.aborted)return;
      setState(frame.status);setReason(frame.reason??'');setInput(frame.input??null);
      if(frame.status==='ready'){drawPacked(frame.colors,frame.width,frame.height);if(animate)timer=setTimeout(()=>void request(),50);}
-    }catch(error){if(controller.signal.aborted)return;setState('error');setReason('Предпросмотр недоступен. Наведите снова, чтобы повторить.');}
+    }catch(error){if(controller.signal.aborted)return;setState('error');setReason('preview.retry');}
    };void request();
   }else{
    setState('ready');
    let parameters:Record<string,unknown>={};
    try{if(effect.source==='community')parameters=normalizeEffectParameterValues(effect.definition.parameters??[],JSON.parse(parametersKey));}
-   catch{setState('error');setReason('Проверьте настройки этого эффекта');return;}
+   catch{setState('error');setReason('preview.checkParameters');return;}
    const draw=(now:number)=>{
     try{
     if(now-last>=1000/24||!last){
@@ -63,12 +65,12 @@ export function EffectPreview({effect,active,config,reducedMotion,onInactive}:{e
      }drawPacked(colors,width,height);
     }
     if(active&&!reducedMotion)raf=requestAnimationFrame(draw);
-    }catch{setState('error');setReason('Ошибка в формуле эффекта');}
+    }catch{setState('error');setReason('preview.formulaError');}
    };draw(performance.now());
   }
   return()=>{controller.abort();clearTimeout(timer);cancelAnimationFrame(raf);};
  },[effect.id,effect.source,effect.nativeId,definitionKey,parametersKey,visible,active,color,speed,scale,fps,reducedMotion]);
  const audio=effect.inputKind==='audio'||input?.kind==='audio';
- const status=audio&&reducedMotion?'Аудио · анимация отключена':state==='error'?(effect.source==='community'?reason:'Не загрузилось · наведите снова'):state==='needs-input'?(inputReasons[reason]??reason)||'Нужен источник данных':audio?(reducedMotion?'Аудио · анимация отключена':!active?'Аудио · наведите для просмотра':input?.status==='listening'?'Системный звук · играет':input?.status==='silent'?'Системный звук · тишина':input?.status==='unavailable'?'Аудиоустройство недоступно':'Подключаем системный звук…'):state==='loading'?'Загружаем предпросмотр…':reducedMotion?'Неподвижный предпросмотр':active?'Предпросмотр · воспроизведение':'Наведите для анимации';
+ const status=audio&&reducedMotion?t('preview.reducedAudio'):state==='error'?(effect.source==='community'?t(reason||'preview.unavailable'):t('preview.unavailable')):state==='needs-input'?inputReasons[reason]?t(inputReasons[reason]):reason||t('preview.needsInput'):audio?(reducedMotion?t('preview.reducedAudio'):!active?t('preview.hoverAudio'):input?.status==='listening'?t('preview.playingAudio'):input?.status==='silent'?t('preview.silentAudio'):input?.status==='unavailable'?t('preview.noAudioDevice'):t('preview.connectingAudio')):state==='loading'?t('preview.loading'):reducedMotion?t('preview.static'):active?t('preview.playing'):t('preview.hover');
  return <><canvas ref={canvas} width={288} height={144} className="effect-card-preview" aria-hidden="true" data-preview-status={state} data-preview-source={effect.source} data-audio-status={input?.status}/><span className={'effect-preview-status is-'+state+(active?' is-active':'')} title={status+(input?.deviceName?' · '+input.deviceName:'')}><i/>{status}</span></>;
 }

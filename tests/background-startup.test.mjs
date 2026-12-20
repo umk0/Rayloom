@@ -41,14 +41,13 @@ test('elevated startup CheckOnly is read-only and returns an at-logon Highest lo
     const result=plan(data,'Register');
     assert.equal(result.ok,true,result.error);assert.equal(result.writesPerformed,false);
     assert.equal(result.trigger,'AtLogOn');assert.equal(result.runLevel,'Highest');
-    assert.match(result.executable,/WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
-    const encoded=result.arguments.match(/-EncodedCommand ([A-Za-z0-9+/=]+)$/)?.[1];
-    assert.ok(encoded);
-    const action=Buffer.from(encoded,'base64').toString('utf16le');
+    assert.equal(result.executable,result.protectedLauncher);
+    const action=result.arguments.match(/^--silent --data "([^"]+)" --protected-startup "([^"]+)"$/);
+    assert.ok(action,result.arguments);
     assert.equal(fs.realpathSync.native(path.dirname(result.dataDir)).toLowerCase(),parent.toLowerCase());
     assert.equal(path.basename(result.dataDir),path.basename(data));
-    assert.ok(action.includes("'"+result.dataDir.replaceAll("'","''")+"'"));
-    assert.ok(action.includes('run-protected-agent.ps1'));
+    assert.equal(action[1],result.dataDir);
+    assert.equal(action[2],path.join(fixture,'release-history','current','release.json'));
     assert.match(result.protectedLauncher,/Rayloom Runtime\\Rayloom-Agent-[a-f0-9]{24}\\[a-f0-9]{64}\\app[\\/]runtime[\\/]Rayloom-Agent\.exe$/);
     assert.equal(fs.existsSync(data),false);
     assert.deepEqual(fs.readdirSync(parent),[]);
@@ -68,6 +67,24 @@ test('startup planning rejects network and ambiguous drive-relative paths',{skip
   assert.equal(plan(path.join(os.tmpdir(),'Lumen'),'Register',['-Restart']).ok,false);
   assert.equal(plan(path.join(os.tmpdir(),'Lumen'),'Remove',['-Restart']).ok,false);
   assert.equal(plan(path.join(os.tmpdir(),'Lumen'),'StartOnce',['-Restart']).restart,true);
+});
+
+test('a verified worker invoked as a nested script block writes its result receipt',{skip:!windows},()=>{
+  const data=path.join(fixture,'temporary profile');
+  const requests=path.join(data,'launch-requests'),result=path.join(requests,'probe.result.json');
+  fs.mkdirSync(requests,{recursive:true});
+  const quote=value=>"'"+value.replaceAll("'","''")+"'";
+  const worker=path.join(fixture,'scripts/register-background-task.ps1');
+  const helper=path.join(fixture,'scripts/protected-runtime.ps1');
+  const command=`& { param($workerFile,$helperFile,$root,$data,$receipt)
+    $worker=[scriptblock]::Create([IO.File]::ReadAllText($workerFile));
+    $helper=[scriptblock]::Create([IO.File]::ReadAllText($helperFile));
+    & $worker -ProtectionScript $helper -SourceRoot $root -DataDir $data -Operation Remove -ResultPath $receipt -CheckOnly
+  } ${[worker,helper,fixture,data,result].map(quote).join(' ')}`;
+  const output=JSON.parse(execFileSync(powershell,['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(command,'utf16le').toString('base64')],{encoding:'utf8',windowsHide:true,timeout:15000}));
+  assert.equal(output.ok,true,output.error);
+  assert.equal(output.writesPerformed,false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(result,'utf8')),output);
 });
 
 test('Setup permits a separate protected task and rejects legacy startup from the installation being replaced',{skip:!windows},()=>{
@@ -138,8 +155,8 @@ test('Windows PowerShell 5.1 atomically replaces existing settings and result fi
       if(-not $definition){throw ('Missing function '+$name)}
       . ([ScriptBlock]::Create($definition.Extent.Text))
     }
-    $script:lumenSettingsPath=${quote(settings)};
-    $ResultPath=${quote(result)}; $script:lumenResultPathValidated=$true;
+    $lumenSettingsPath=${quote(settings)};
+    $ResultPath=${quote(result)}; $lumenResultPathValidated=$true;
     Write-LumenSettings ([Text.Encoding]::UTF8.GetBytes('{"autoStart":false,"elevatedStartup":false}'));
     $resultJson=Write-LumenResult ([ordered]@{ok=$true;operation='Remove'});
     [ordered]@{version=$PSVersionTable.PSVersion.ToString();result=($resultJson|ConvertFrom-Json)} | ConvertTo-Json -Compress`;

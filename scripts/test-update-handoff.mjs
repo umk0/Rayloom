@@ -19,7 +19,9 @@ if(!setupExe||!release)throw Error('Usage: node scripts/test-update-handoff.mjs 
 const {_electron}=createRequire(import.meta.url)(process.env.RAYLOOM_PLAYWRIGHT_MODULE||'playwright');
 const manifest=verifyPackage(release);
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'rayloom-updater-test-'));
-const output=path.resolve(import.meta.dirname,'../artifacts/update-handoff',new Date().toISOString().replace(/[:.]/g,'-'));
+const output=process.env.RAYLOOM_UPDATE_EVIDENCE
+  ? path.resolve(process.env.RAYLOOM_UPDATE_EVIDENCE)
+  : path.resolve(import.meta.dirname,'../artifacts/update-handoff',new Date().toISOString().replace(/[:.]/g,'-'));
 fs.mkdirSync(output,{recursive:true});
 const selected={installDir:path.join(temp,'Первая установка'),dataDir:path.join(temp,'Первый профиль')};
 const other={installDir:path.join(temp,'Вторая установка'),dataDir:path.join(temp,'Второй профиль')};

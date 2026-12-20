@@ -21,7 +21,7 @@ Assert-RayloomSecureItem $launcher $false
 if (-not (Test-Path -LiteralPath $SourceManifest -PathType Leaf) -or
     (Get-FileHash -LiteralPath $SourceManifest).Hash.ToLowerInvariant() -cne (Split-Path -Leaf $package)) {
     # An ordinary update may invalidate approval, but cannot replace the approved copy.
-    exit 0
+    exit 10
 }
 Set-RayloomProtectedEnvironment
 Sync-RayloomProtectedSensorProvider (Split-Path -Parent $SourceManifest) $package

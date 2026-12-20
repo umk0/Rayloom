@@ -1,7 +1,9 @@
 import {useEffect, useRef, useState} from 'react';
+import {useTranslations} from './useLocale';
 import {Alert, Button, Group, Paper, Stack, Text, Title} from '@mantine/core';
 import type {SensorProviderAction, SensorProviderStatus} from '../types';
 import {cleanPanelError} from '../../shared/panel-session.mjs';
+import {localizeError} from '../../shared/localized-errors.mjs';
 
 type Props = {
   virtual: boolean;
@@ -11,6 +13,7 @@ type Props = {
 };
 
 export function SensorProvider({virtual, sensors, unavailable, onActivated}: Props) {
+ const t=useTranslations();
   const [status, setStatus] = useState<SensorProviderStatus | null>(null);
   const [busy, setBusy] = useState<SensorProviderAction | null>(null);
   const [error, setError] = useState('');
@@ -47,35 +50,35 @@ export function SensorProvider({virtual, sensors, unavailable, onActivated}: Pro
 
   const installed = status === 'installed';
   const message = installed
-    ? virtual ? 'Проверенная библиотека установлена.'
-      : unavailable ? 'Библиотека установлена, но датчики не подключились.'
-      : sensors === null ? 'Проверяем подключение датчиков…'
-      : sensors === 0 ? 'Windows не вернула доступных датчиков.' : 'Библиотека подключена.'
-    : status === 'different' ? 'Найдена другая версия библиотеки датчиков.'
-    : status === 'missing' ? 'Для подсветки по температуре и нагрузке нужна библиотека OpenRGB.'
-    : status === 'bundled-missing' ? 'Файлы встроенной библиотеки отсутствуют. Проверьте целостность установки Rayloom.'
-    : error ? 'Не удалось проверить библиотеку.' : 'Проверяем библиотеку…';
+    ? virtual ? t('sensor.installedVerified')
+      : unavailable ? t('sensor.disconnected')
+      : sensors === null ? t('sensor.connecting')
+      : sensors === 0 ? t('sensor.none') : t('sensor.connected')
+    : status === 'different' ? t('sensor.different')
+    : status === 'missing' ? t('sensor.missing')
+    : status === 'bundled-missing' ? t('sensor.bundleMissing')
+    : error ? t('sensor.failedCheck') : t('sensor.checking');
   return <Paper className="settings-panel" withBorder p="md" mb="md">
     <Stack gap="xs">
-      <Title order={3}>Библиотека датчиков Windows</Title>
+      <Title order={3}>{t('sensor.windowsTitle')}</Title>
       <Text size="sm" role="status">{message}</Text>
       {(status === 'missing' || status === 'different') && <>
-        <Text size="sm">{virtual ? 'В виртуальной студии можно настроить правила на тестовом датчике.' : 'Обычные эффекты и сцены уже доступны. При подключении датчиков подсветка может ненадолго приостановиться. Для защищённого движка Windows может запросить подтверждение.'}</Text>
+        <Text size="sm">{virtual ? t('sensor.virtualHelp') : t('sensor.installHelp')}</Text>
         <Group gap="xs">
-          <Button disabled={!!busy} loading={busy === 'download-install'} onClick={() => void run('download-install')}>Установить библиотеку</Button>
-          <Button variant="default" disabled={!!busy} onClick={() => void run('download')}>Скачать из OpenRGB</Button>
+          <Button disabled={!!busy} loading={busy === 'download-install'} onClick={() => void run('download-install')}>{t('sensor.install')}</Button>
+          <Button variant="default" disabled={!!busy} onClick={() => void run('download')}>{t('sensor.download')}</Button>
           <Button variant="default" disabled={!!busy} loading={busy === 'install'} onClick={() => void run('install')}>
-            {status === 'different' ? 'Выбрать DLL для замены' : 'Выбрать скачанную DLL'}
+            {status === 'different' ? t('sensor.selectReplacement') : t('sensor.selectDownloaded')}
           </Button>
         </Group>
       </>}
-      {installed && virtual && <Text size="sm">Чтобы увидеть реальные датчики, выберите «Настройки → Режим оборудования → Моё оборудование».</Text>}
+      {installed && virtual && <Text size="sm">{t('sensor.virtualSwitch')}</Text>}
       {installed && !virtual && (unavailable || sensors === 0) && <>
-        <Text size="sm">Повторите подключение. Некоторым датчикам нужен доступ к оборудованию из настроек фонового движка.</Text>
-        <Button variant="default" disabled={!!busy} loading={busy === 'activate'} onClick={() => void run('activate')}>Подключить датчики</Button>
+        <Text size="sm">{t('sensor.retryHelp')}</Text>
+        <Button variant="default" disabled={!!busy} loading={busy === 'activate'} onClick={() => void run('activate')}>{t('sensor.activate')}</Button>
       </>}
-      {!status && error && <Button variant="default" disabled={!!busy} onClick={() => void run('status')}>Проверить ещё раз</Button>}
-      {error && <Alert color="red" role="alert">{error}</Alert>}
+      {!status && error && <Button variant="default" disabled={!!busy} onClick={() => void run('status')}>{t('sensor.retry')}</Button>}
+      {error && <Alert color="red" role="alert">{localizeError(error,t)}</Alert>}
     </Stack>
   </Paper>;
 }

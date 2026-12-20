@@ -31,7 +31,7 @@ if ($InstallDir) {
 }
 
 $ready = $false
-if ($task -and $task.Actions.Count -eq 1 -and $task.Principal.RunLevel -eq 'Highest') {
+if ($task -and $task.State -ne 'Disabled' -and $task.Actions.Count -eq 1 -and $task.Principal.RunLevel -eq 'Highest') {
     $source = Join-Path (Get-RayloomPackageRoot $AppRoot) 'release.json'
     if (Test-Path -LiteralPath $source -PathType Leaf) {
         $digest = (Get-FileHash -LiteralPath $source).Hash.ToLowerInvariant()
@@ -42,10 +42,11 @@ if ($task -and $task.Actions.Count -eq 1 -and $task.Principal.RunLevel -eq 'High
             $action.WorkingDirectory -eq $expected.WorkingDirectory) {
             try {
                 foreach ($item in @((Get-RayloomProtectedRoot),(Split-Path -Parent $package),$package,
-                        $expected.WorkingDirectory,(Join-Path $expected.WorkingDirectory 'scripts'))) {
+                        $expected.WorkingDirectory,(Join-Path $expected.WorkingDirectory 'scripts'),(Split-Path -Parent $expected.Execute))) {
                     Assert-RayloomSecureItem $item $true
                 }
                 Assert-RayloomSecureItem (Join-Path $expected.WorkingDirectory 'scripts/run-protected-agent.ps1') $false
+                Assert-RayloomSecureItem $expected.Execute $false
                 $ready = $true
             } catch { $ready = $false }
         }

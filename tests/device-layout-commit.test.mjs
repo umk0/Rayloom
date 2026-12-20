@@ -1,3 +1,5 @@
+import * as locale from '../shared/locale.mjs';
+import * as localizedErrors from '../shared/localized-errors.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -24,7 +26,7 @@ function controller(){
  const remote={mode:'hardware',layout:fixture(),current:scenes.normalizeSceneConfig({effect:'prism'}),running:false};
  const react={useRef:initial=>{const i=cursor++;return slots[i]??(slots[i]={current:initial});},useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},useEffect:()=>{}};
  const types={};vm.runInNewContext(typeSource,{exports:types});
- const modules={'react':react,'../studio-types':types,'../../shared/spatial.mjs':spatial,'../../shared/device-dedup.mjs':deviceDedup,'../../shared/device-visibility.mjs':visibility,'../../shared/scene-config.mjs':scenes,'../../shared/studio-hydration.mjs':hydration,'../../shared/device-layouts.mjs':deviceLayouts};
+ const modules={'../../shared/localized-errors.mjs':localizedErrors,'../../shared/locale.mjs':locale,'react':react,'../studio-types':types,'../../shared/spatial.mjs':spatial,'../../shared/device-dedup.mjs':deviceDedup,'../../shared/device-visibility.mjs':visibility,'../../shared/scene-config.mjs':scenes,'../../shared/studio-hydration.mjs':hydration,'../../shared/device-layouts.mjs':deviceLayouts};
  const studio=async(method,args)=>{
   requests.push({method,args});
   if(method==='state')return structuredClone(remote);

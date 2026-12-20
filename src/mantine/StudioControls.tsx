@@ -1,13 +1,15 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {Accordion, ColorInput, Group, NumberInput, Select, Slider, Stack, Switch, Text} from '@mantine/core';
 import {hex, rgb} from '../types';
+import {useTranslations} from './useLocale';
 import './effects.css';
 
 type SelectOption = {value: string; label: string; description?: string; disabled?: boolean};
-export function RayloomSelect({label, ariaLabel, value, onChange, options, disabled = false, placeholder = 'Выберите…', className = ''}: {label?: string; ariaLabel?: string; value: string; onChange: (value: string) => void; options: SelectOption[]; disabled?: boolean; placeholder?: string; className?: string}) {
+export function RayloomSelect({label, ariaLabel, value, onChange, options, disabled = false, placeholder, className = ''}: {label?: string; ariaLabel?: string; value: string; onChange: (value: string) => void; options: SelectOption[]; disabled?: boolean; placeholder?: string; className?: string}) {
+  const t=useTranslations();
   return <Select className={className} label={label} aria-label={ariaLabel ?? label} value={value || null}
     onChange={next => { if (next !== null) onChange(String(next)); }} data={options} disabled={disabled}
-    placeholder={placeholder} searchable={options.length > 8} nothingFoundMessage="Ничего не найдено"
+    placeholder={placeholder??t('select.placeholder')} searchable={options.length > 8} nothingFoundMessage={t('select.noResults')}
     comboboxProps={{zIndex: 1200}} renderOption={({option}) => {
       const description = options.find(item => item.value === option.value)?.description;
       return <Stack gap={2}><Text size="sm">{option.label}</Text>{description && <Text size="xs" c="dimmed">{description}</Text>}</Stack>;
@@ -64,7 +66,8 @@ export function RayloomColorInput({label, value, onChange}: {label: string; valu
 }
 
 export function StudioColorPicker({value, onChange}: {value: number; onChange: (color: number) => void}) {
-  return <RayloomColorInput label="Цвет эффекта" value={value} onChange={onChange}/>;
+  const t=useTranslations();
+  return <RayloomColorInput label={t('parameter.color')} value={value} onChange={onChange}/>;
 }
 
 export function RayloomDisclosure({title, children, defaultExpanded = false, className = '', onExpandedChange}: {title: string; children: ReactNode; defaultExpanded?: boolean; className?: string; onExpandedChange?: (expanded: boolean) => void}) {

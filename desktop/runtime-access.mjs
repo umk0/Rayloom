@@ -49,7 +49,13 @@ export async function changeRuntimeAccess({operation,forceRestart=false,getRunti
  if(operation==='Register'){
   await reload();
   if(current.hardware.elevated===true)return confirmed(true);
-  onPhase('reconnecting');await shutdown();await reconnect({launch:true,previousPid:current.pid});
+  onPhase('reconnecting');await shutdown();
+  try{await reconnect({launch:true,previousPid:current.pid,requireApproved:true});}
+  catch(error){
+   // Keep ordinary lighting available if Windows could not start the approved agent.
+   await reconnect({launch:true,previousPid:current.pid,ordinaryOnly:true}).catch(()=>{});
+   throw error;
+  }
  }else{onPhase('reconnecting');await reconnect({launch:false,wait:true,previousPid:current.pid});}
  onPhase('detecting');
  return confirmed(true);

@@ -1,12 +1,13 @@
-import {BUILTIN_EFFECTS} from './builtin-effects.mjs';
+import {createTranslator} from './locale.mjs';
+import {BUILTIN_EFFECTS,describeBuiltinEffect} from './builtin-effects.mjs';
 
 // A control describes a value that the renderer actually consumes. Quality and
 // whole-scene brightness are deliberately outside this per-effect contract.
-const common={
- color:{key:'color',label:'Цвет эффекта',type:'color',binding:'config',default:0x7bf1b4},
- speed:{key:'speed',label:'Скорость',type:'number',binding:'config',min:0,max:10,step:.1,default:1,help:'0 — неподвижно · 10 — быстро'},
- scale:{key:'scale',label:'Размер рисунка',type:'number',binding:'config',min:1,max:2000,step:1,default:350,suffix:' мм',help:'Размер волн и деталей в пространстве устройств'},
-};
+const common=t=>({
+ color:{key:'color',label:t('parameter.color'),type:'color',binding:'config',default:0x7bf1b4},
+ speed:{key:'speed',label:t('parameter.speed'),type:'number',binding:'config',min:0,max:10,step:.1,default:1,help:t('parameter.speed.help')},
+ scale:{key:'scale',label:t('parameter.scale'),type:'number',binding:'config',min:1,max:2000,step:1,default:350,suffix:t('parameter.scale.unit'),help:t('parameter.scale.help')},
+});
 const safeKey=key=>typeof key==='string'&&/^[a-z][a-z0-9_-]{0,47}$/i.test(key)&&!['constructor','prototype','__proto__'].includes(key);
 const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const color=value=>Number.isInteger(value)&&value>=0&&value<=0xffffff;
@@ -48,6 +49,7 @@ export function normalizeParameterValue(control,value){
  throw Error('Unsupported effect parameter');
 }
 
+/** @returns {Record<string, unknown>} */
 export function normalizeEffectParameterValues(definitions=[],values={}){
  if(!record(values))throw Error('Настройки эффекта должны быть объектом.');
  const out={};
@@ -74,28 +76,29 @@ export function normalizeEffectParameterMap(value={}){
  return out;
 }
 
-const labels={audio_device:'Источник звука',avg_mode:'Сглаживание звука',window_mode:'Анализ частот',gain:'Чувствительность',saturation:'Насыщенность',frequency:'Частота',reverse:'Обратное направление',random_colors:'Случайные цвета',colors:'Палитра',speed:'Скорость',width:'Ширина',height:'Высота',background_color:'Цвет фона'};
-function nativeControls(effect){
+const nativeLabelKeys={audio_device:'audio_device',avg_mode:'avg_mode',window_mode:'window_mode',gain:'gain',saturation:'saturation',frequency:'frequency',reverse:'reverse',random_colors:'random_colors',colors:'palette',speed:'speed',width:'width',height:'height',background_color:'background_color'};
+function nativeControls(effect,t=createTranslator('ru')){
+ const controlsByKey=common(t);
  const controls=[],defaults=effect.defaults??{};
- if(effect.speedMax>effect.speedMin)controls.push({...common.speed,help:'Темп движения от медленного к быстрому'});
+ if(effect.speedMax>effect.speedMin)controls.push({...controlsByKey.speed,help:t('parameter.nativeSpeed')});
  const count=Number.isInteger(effect.colorCount)?effect.colorCount:(defaults.UserColors?.length??0);
- if(count===1)controls.unshift({...common.color});
- else if(count>1)controls.unshift({key:'native.UserColors',label:'Палитра',type:'palette',binding:'parameter',default:Array.from({length:count},(_,i)=>defaults.UserColors?.[i]??0xffffff),minItems:count,maxItems:count,nativePath:['UserColors'],legacyColorFirst:true});
- if(effect.secondaryMax>effect.secondaryMin)controls.push({key:'native.Slider2Val',label:effect.secondaryName||'Размер рисунка',type:'number',binding:'parameter',min:effect.secondaryMin,max:effect.secondaryMax,step:1,default:defaults.Slider2Val,nativePath:['Slider2Val']});
- if(effect.random)controls.push({key:'native.RandomColors',label:'Случайные цвета',type:'boolean',binding:'parameter',default:!!defaults.RandomColors,nativePath:['RandomColors'],advanced:true});
- if(effect.onlyFirst)controls.push({key:'native.AllowOnlyFirst',label:'Один цвет на устройство',type:'boolean',binding:'parameter',default:!!defaults.AllowOnlyFirst,nativePath:['AllowOnlyFirst'],advanced:true});
+ if(count===1)controls.unshift({...controlsByKey.color});
+ else if(count>1)controls.unshift({key:'native.UserColors',label:t('parameter.palette'),type:'palette',binding:'parameter',default:Array.from({length:count},(_,i)=>defaults.UserColors?.[i]??0xffffff),minItems:count,maxItems:count,nativePath:['UserColors'],legacyColorFirst:true});
+ if(effect.secondaryMax>effect.secondaryMin)controls.push({key:'native.Slider2Val',label:effect.secondaryName||t('parameter.scale'),type:'number',binding:'parameter',min:effect.secondaryMin,max:effect.secondaryMax,step:1,default:defaults.Slider2Val,nativePath:['Slider2Val']});
+ if(effect.random)controls.push({key:'native.RandomColors',label:t('parameter.random_colors'),type:'boolean',binding:'parameter',default:!!defaults.RandomColors,nativePath:['RandomColors'],advanced:true});
+ if(effect.onlyFirst)controls.push({key:'native.AllowOnlyFirst',label:t('parameter.onlyFirst'),type:'boolean',binding:'parameter',default:!!defaults.AllowOnlyFirst,nativePath:['AllowOnlyFirst'],advanced:true});
  let hasAdvancedOnly=false;
  const visit=(fields,value,path)=>{
   for(const field of fields??[]){
    if(!safeKey(field.key))continue;
    if(['show_rendering','restore_token'].includes(field.key))continue;
    const nativePath=[...path,field.key],key='native.'+nativePath.join('.'),current=value?.[field.key];
-   const base={key,label:labels[field.key]??field.label??field.key,help:field.key==='gain'?'Если музыка играет, а эффект почти не реагирует, увеличьте чувствительность.':field.help,binding:'parameter',default:copy(current),nativePath,advanced:path.length>1&&!['audio_device','gain'].includes(field.key)};
+   const base={key,label:(Object.hasOwn(nativeLabelKeys,field.key)?t('parameter.'+nativeLabelKeys[field.key]):field.label??field.key),help:field.key==='gain'?t('parameter.gain.help'):field.help,binding:'parameter',default:copy(current),nativePath,advanced:path.length>1&&!['audio_device','gain'].includes(field.key)};
    if(field.type==='object'&&field.key!=='shader_program'){visit(field.fields,current,nativePath);continue;}
    if(field.type==='boolean'&&typeof current==='boolean')controls.push({...base,type:'boolean'});
    else if(field.type==='color'&&color(current))controls.push({...base,type:'color'});
    else if(field.type==='colors'&&Array.isArray(current)&&current.length&&current.every(color))controls.push({...base,type:'palette',minItems:1,maxItems:256,legacyColorFirst:field.key==='colors'&&count===0});
-   else if(field.type==='enum'&&Array.isArray(field.options)&&field.options.some(o=>o.value===current))controls.push({...base,type:'select',options:field.options.map(o=>({value:o.value,label:field.key==='audio_device'&&o.value===-1?'Системный звук · автоматически':o.label}))});
+   else if(field.type==='enum'&&Array.isArray(field.options)&&field.options.some(o=>o.value===current))controls.push({...base,type:'select',options:field.options.map(o=>({value:o.value,label:field.key==='audio_device'&&o.value===-1?t('parameter.autoAudio'):o.label}))});
    else if(field.type==='number'&&Number.isFinite(current)&&Number.isFinite(field.min)&&Number.isFinite(field.max)&&field.max>field.min)controls.push({...base,type:'number',min:field.min,max:field.max,step:field.step??(Number.isInteger(current)?1:.01)});
    else hasAdvancedOnly=true;
   }
@@ -111,23 +114,25 @@ function usedVariables(expression,result=new Set()){
  return result;
 }
 
-export function getEffectParameterSchema(effectId,{catalog=[],plugins=[]}={}){
+/** @param {string} effectId @param {{catalog?: any[], plugins?: any[], t?: ReturnType<typeof createTranslator>}} [sources] */
+export function getEffectParameterSchema(effectId,{catalog=[],plugins=[],t=createTranslator('ru')}={}){
+ const controlsByKey=common(t);
  const builtin=BUILTIN_EFFECTS.find(e=>e.id===effectId);
- if(builtin)return {name:builtin.name,source:'builtin',fixedPalette:!builtin.controls.includes('color'),controls:builtin.controls.map(key=>({...common[key]})),hasAdvancedOnly:false};
+ if(builtin)return {name:describeBuiltinEffect(builtin,t).name,source:'builtin',fixedPalette:!builtin.controls.includes('color'),controls:builtin.controls.map(key=>({...controlsByKey[key]})),hasAdvancedOnly:false};
  if(effectId.startsWith('openrgb:')){
   const effect=catalog.find(e=>e.id===effectId.slice(8));
-  if(!effect)return {name:'Эффект',source:'native',controls:[],loading:catalog.length===0,unavailable:catalog.length>0};
-  const result=nativeControls(effect);
+  if(!effect)return {name:t('parameter.name'),source:'native',controls:[],loading:catalog.length===0,unavailable:catalog.length>0};
+  const result=nativeControls(effect,t);
   return {name:effect.name,source:'native',fixedPalette:!result.controls.some(c=>['color','palette'].includes(c.type)),...result};
  }
  const plugin=plugins.find(p=>effectId.startsWith(p.id+'/')),effect=plugin?.effects?.find(e=>plugin.id+'/'+e.id===effectId);
  if(effect){
   const used=new Set();effect.rgb?.forEach(e=>usedVariables(e,used));
-  const controls=['speed','scale'].filter(key=>used.has(key)).map(key=>({...common[key]}));
+  const controls=['speed','scale'].filter(key=>used.has(key)).map(key=>({...controlsByKey[key]}));
   controls.push(...(effect.parameters??[]).map(d=>({...d,binding:'parameter'})));
   return {name:effect.name,source:'community',controls,fixedPalette:false,hasAdvancedOnly:false};
  }
- return {name:'Эффект',source:'unknown',controls:[],hasAdvancedOnly:false,unavailable:true};
+ return {name:t('parameter.name'),source:'unknown',controls:[],hasAdvancedOnly:false,unavailable:true};
 }
 
 export function readEffectParameter(control,config,effectId){

@@ -1,3 +1,4 @@
+import {createTranslator} from '../shared/locale.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -29,7 +30,7 @@ function harness(file,ipc,{storage=new Storage(),props={onBack:()=>{}}}={}){
     useEffect:(fn,deps)=>{const index=cursor++,previous=slots[index];if(!previous||!deps||deps.some((d,i)=>d!==previous.deps[i])){slots[index]={deps,cleanup:previous?.cleanup};effects.push(()=>{slots[index].cleanup?.();slots[index].cleanup=fn();});}},
   };
   const jsx=(type,props)=>({type,props}),components=new Proxy({Tabs:{List:'Tabs.List',Tab:'Tabs.Tab'}},{get:(target,key)=>target[key]??key});
-  const modules={react:hooks,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':components,'lucide-react':components,
+  const modules={'./useLocale':{useTranslations:()=>createTranslator('ru')},react:hooks,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'@mantine/core':components,'lucide-react':components,
     '../../shared/advanced-draft.mjs':drafts,'../../shared/advanced-editor-state.mjs':editorState,
     '../types':{clone:structuredClone,hex:value=>'#'+value.toString(16),zone:()=>({})},
     './EffectEditor':{EffectEditor:'EffectEditor',Fields:'Fields',Numeric:'Numeric'},'./EffectLibrary':{EffectLibrary:'EffectLibrary'},

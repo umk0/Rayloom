@@ -32,7 +32,9 @@ function playwrightPath() {
 
 const {_electron} = require(playwrightPath());
 const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'rayloom-mantine-ui-'));
-const artifacts = path.join(project, 'artifacts', 'mantine-ui', new Date().toISOString().replace(/[:.]/g, '-'));
+const artifacts = process.env.RAYLOOM_UI_EVIDENCE
+  ? path.resolve(process.env.RAYLOOM_UI_EVIDENCE)
+  : path.join(project, 'artifacts', 'mantine-ui', new Date().toISOString().replace(/[:.]/g, '-'));
 fs.mkdirSync(artifacts, {recursive: true});
 const report = {started: new Date().toISOString(), runtime, artifacts, physicalHardwareTested: false, checks: [], rendererErrors: [], consoleErrors: []};
 if (manifest) report.release = {path: release, version: manifest.version, files: manifest.files.length};
@@ -195,6 +197,7 @@ try {
 
   await step('device and port names persist through normal UI save', async () => {
     await nav('Устройства'); await page.getByRole('heading', {name: 'Устройства', exact: true}).waitFor();
+    await screenshot('03-devices');
     await page.getByRole('button', {name: 'Настройки устройства', exact: true}).click();
     const name = page.getByRole('textbox', {name: /^Название устройства /}).first(); await name.fill('Mantine тестовый контроллер');
     await page.getByRole('button', {name: 'Сохранить', exact: true}).click();
@@ -210,6 +213,7 @@ try {
     const layoutOpener = page.getByRole('button', {name: /^Макет порта /}).first();
     const layoutDialog = page.getByRole('dialog', {name: /^Макет ·/});
     await layoutOpener.click(); await layoutDialog.waitFor();
+    await screenshot('03-device-layout');
     await page.keyboard.press('Escape'); await layoutDialog.waitFor({state: 'hidden'});
     await wait('port card recovers focus after the layout dialog closes', () => layoutOpener.evaluate(button => button === document.activeElement));
     await page.getByRole('button', {name: /^Настроить порт /}).first().click();
@@ -313,8 +317,11 @@ try {
 
   await step('scene save and reload preserve the configured group', async () => {
     await nav('Сцены'); await page.getByRole('textbox', {name: 'Название пространственной сцены', exact: true}).fill('Mantine acceptance');
+    await screenshot('07-scenes-empty');
     await page.getByRole('button', {name: 'Сохранить текущую сцену', exact: true}).click();
     await wait('named scene persisted', async () => (await studio()).scenes.some(scene => scene.name === 'Mantine acceptance' && scene.config.group === groupId));
+    await page.getByRole('button', {name: 'Загрузить', exact: true}).waitFor();
+    await screenshot('07-scenes-saved');
     await page.getByRole('button', {name: 'Загрузить', exact: true}).click(); await page.getByRole('heading', {name: 'Мой стол', exact: true}).waitFor();
   });
 
@@ -353,7 +360,17 @@ try {
   await step('extensions and settings remain understandable and safe in virtual mode', async () => {
     await nav('Расширения'); await page.getByRole('heading', {name: 'Расширения', exact: true}).waitFor();
     for (const name of ['Слои эффектов', 'Карты и градиенты', 'Свет по датчикам', 'Расписание', 'События приложений', 'Световая сеть', 'Оформление']) assert.equal(await page.getByRole('button', {name: new RegExp(name)}).count(), 1);
-    await screenshot('09-extensions'); await nav('Настройки'); await page.getByRole('heading', {name: 'Работа после закрытия окна', exact: true}).waitFor();
+    await screenshot('09-extensions');
+    for (const [title, file] of [['Карты и градиенты','map'],['Свет по датчикам','sensors'],['Расписание','scheduler'],['События приложений','app-events'],['Световая сеть','network'],['Оформление','appearance']]) {
+      await page.getByRole('button', {name: new RegExp(title)}).click();
+      await page.getByRole('heading', {name:title,exact:true}).first().waitFor();
+      await page.getByRole('button', {name:'К расширениям',exact:true}).waitFor();
+      if(file==='map')await page.locator('.visual-map-panel').waitFor();
+      if(file==='sensors')await page.getByRole('heading',{name:'Библиотека датчиков Windows',exact:true}).waitFor();
+      await screenshot('09-extension-'+file);
+      await page.getByRole('button', {name:'К расширениям',exact:true}).click();
+    }
+    await nav('Настройки'); await page.getByRole('heading', {name: 'Работа после закрытия окна', exact: true}).waitFor();
     const startup = page.getByRole('switch', {name: /Запускать подсветку/}); await wait('runtime settings hydrated', () => startup.count()); assert.equal(await startup.isDisabled(), true);
     assert.equal(await page.getByRole('heading', {name: 'О Rayloom', exact: true}).count(), 1);
     for (const text of await page.getByText(/SMBus|PawnIO|Доступные шины/).all()) assert.equal(await text.isVisible(), false);
@@ -395,6 +412,6 @@ try {
   if (app) await app.close().catch(error => { report.cleanupError = error.message; process.exitCode = 1; });
   if (retiredApp) await retiredApp.close().catch(error => { report.cleanupError = error.message; process.exitCode = 1; });
   report.finished = new Date().toISOString(); fs.writeFileSync(path.join(artifacts, 'report.json'), JSON.stringify(report, null, 2));
-  fs.writeFileSync(path.join(project, 'artifacts', 'mantine-ui', 'latest.json'), JSON.stringify(report, null, 2));
+  if (!process.env.RAYLOOM_UI_EVIDENCE) fs.writeFileSync(path.join(project, 'artifacts', 'mantine-ui', 'latest.json'), JSON.stringify(report, null, 2));
   console.log('Mantine UI report:', path.join(artifacts, 'report.json'));
 }

@@ -10,6 +10,7 @@
 \*---------------------------------------------------------*/
 
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
 #include "RGBController_Nollie.h"
 
@@ -69,7 +70,13 @@ void RGBController_Nollie::SetupZones()
     \*-----------------------------------------------------*/
     leds.clear();
     colors.clear();
+    leds_channel.clear();
     zones.resize(controller->GetNumChannels());
+    const unsigned int pid = controller->GetUSBPID();
+    // Keep channel offsets stable for Rayloom's per-port LED maps. Opening
+    // address space does not turn on the LEDs or change firmware settings.
+    const bool rayloom_probe_ports = std::getenv("RAYLOOM_MANAGED_PLUGINS") != nullptr
+                                  && (pid == NOLLIE8_PID || pid == NOLLIE8_OS2_1_PID);
 
     /*-----------------------------------------------------*\
     | Set up zones                                          |
@@ -95,7 +102,7 @@ void RGBController_Nollie::SetupZones()
 
         if(!(zones[channel_idx].flags & ZONE_FLAG_MANUALLY_CONFIGURED_SIZE))
         {
-            zones[channel_idx].leds_count           = 0;
+            zones[channel_idx].leds_count           = rayloom_probe_ports ? zones[channel_idx].leds_max : 0;
         }
 
         if(!(zones[channel_idx].flags & ZONE_FLAG_MANUALLY_CONFIGURED_TYPE))

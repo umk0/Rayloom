@@ -3,6 +3,8 @@ import type {Component,Point} from '../studio-types';
 import {type Device,hex} from '../types';
 import {deviceKey} from '../../shared/spatial.mjs';
 import {isComponentAvailable} from '../../shared/device-visibility.mjs';
+import {createTranslator} from '../../shared/locale.mjs';
+import {useTranslations,type LocaleTranslator} from './useLocale';
 import './device-layout-preview.css';
 
 type ProjectedPoint={led:number;x:number;y:number};
@@ -17,9 +19,9 @@ const extent=(points:ProjectedPoint[])=>{
 };
 
 /** Projection changes display coordinates only; global LED identities are untouched. */
-export function projectDeviceLayout(input:Point[]):Projection{
+export function projectDeviceLayout(input:Point[],t:LocaleTranslator=createTranslator('ru')):Projection{
   const points=input.filter(point=>Number.isInteger(point.led)&&point.led>=0&&point.led<=65535&&[point.x,point.y,point.z].every(value=>Number.isFinite(value)&&Math.abs(value)<=100000));
-  if(!points.length)return {plane:'empty',points:[],viewBox:'-1 -1 2 2',radius:.15,caption:'Макет LED пока не задан'};
+  if(!points.length)return {plane:'empty',points:[],viewBox:'-1 -1 2 2',radius:.15,caption:t('layout.preview.empty')};
   const candidates:Array<{plane:Plane;points:ProjectedPoint[]}>=([
     ['XY','x','y'],['XZ','x','z'],['YZ','y','z'],
   ] as const).map(([plane,x,y])=>({plane,points:points.map(point=>({led:point.led,x:point[x],y:point[y]}))}));
@@ -37,22 +39,23 @@ export function projectDeviceLayout(input:Point[]):Projection{
   const radius=span>0?Math.max(span*.00005,Math.min(span*.045,Number.isFinite(closestStep)?closestStep*.32:span*.045)):.15;
   const padding=Math.max(radius*2.4,span*.07),width=Math.max(bounds.w+padding*2,radius*6),height=Math.max(bounds.h+padding*2,radius*6);
   const x=bounds.x+bounds.w/2-width/2,y=bounds.y+bounds.h/2-height/2;
-  const caption=chosen.plane==='coincident'?'LED находятся в одной точке — задайте макет':chosen.plane==='3D'?'Проекция объёма':chosen.plane==='XY'?'':`Плоскость ${chosen.plane}`;
+  const caption=chosen.plane==='coincident'?t('layout.preview.overlap'):chosen.plane==='3D'?t('layout.preview.volume'):chosen.plane==='XY'?'':t('layout.preview.plane',{plane:chosen.plane});
   return {plane:chosen.plane,points:chosen.points,viewBox:`${x} ${y} ${width} ${height}`,radius,caption};
 }
 
 export function DeviceLayoutPreview({component,device,available,className=''}:Props){
-  const title=useId(),geometry=useMemo(()=>projectDeviceLayout(component.points),[component.points]);
+  const t=useTranslations();
+  const title=useId(),geometry=useMemo(()=>projectDeviceLayout(component.points,t),[component.points,t]);
   const live=!!(available&&component.enabled&&device&&deviceKey(device)===component.deviceKey&&isComponentAvailable(component,device));
   const state=!component.enabled?'disabled':live?'live':'unavailable';
-  const stateLabel=!component.enabled?'Не участвует в подсветке':live?'Подключено':'Нет актуальных данных устройства';
+  const stateLabel=!component.enabled?t('layout.preview.disabled'):live?t('layout.preview.connected'):t('layout.preview.unavailable');
   return <figure className={`rayloom-device-layout-preview ${className}`.trim()} data-state={state} data-plane={geometry.plane}>
     <svg role="img" aria-labelledby={title} viewBox={geometry.viewBox} preserveAspectRatio="xMidYMid meet" className="rayloom-device-layout-preview-svg">
       <title id={title}>{component.name}: {component.points.length} LED. {stateLabel}. {geometry.caption}</title>
       {geometry.points.map(point=>{
         const raw=live&&Array.isArray(device?.colors)?device.colors[point.led]:undefined;
         const color=typeof raw==='number'&&Number.isInteger(raw)&&raw>=0&&raw<=0xffffff?hex(raw):undefined;
-        return <circle key={point.led} data-led={point.led} data-color-state={color?'known':'unknown'} cx={point.x} cy={point.y} r={geometry.radius} fill={color??'none'} className="rayloom-device-layout-preview-led"><title>LED {point.led}{color?` · ${color}`:' · цвет сейчас неизвестен'}</title></circle>;
+        return <circle key={point.led} data-led={point.led} data-color-state={color?'known':'unknown'} cx={point.x} cy={point.y} r={geometry.radius} fill={color??'none'} className="rayloom-device-layout-preview-led"><title>LED {point.led} · {color??t('layout.preview.unknownColor')}</title></circle>;
       })}
     </svg>
     {geometry.caption&&<figcaption>{geometry.caption}</figcaption>}

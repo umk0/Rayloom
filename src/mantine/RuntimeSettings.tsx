@@ -2,12 +2,15 @@ import {useEffect, useRef, useState} from 'react';
 import {Accordion, Alert, Badge, Button, Group, Loader, Paper, Stack, Switch, Text, Title} from '@mantine/core';
 import {CheckCircle2, Cpu, MemoryStick, Power, RefreshCw} from 'lucide-react';
 import {cleanPanelError} from '../../shared/panel-session.mjs';
+import {localizeError} from '../../shared/localized-errors.mjs';
+import {useTranslations} from './useLocale';
 import './panels.css';
 
 type RuntimeState = {ready:boolean; changing?:boolean; error?:string; mode:string; settings:{autoStart:boolean; elevatedStartup?:boolean}; startupApprovalCurrent?:boolean; hardware?:{starting?:boolean; elevated?:boolean; i2cBusCount?:number}; memory?:{rss:number}; pid?:number; htmlRenderer?:boolean};
 const cleanError = cleanPanelError;
 
 export function RuntimeSettings() {
+  const t=useTranslations();
   const windows = window.rayloom.platform === 'win32';
   const [runtime, setRuntime] = useState<RuntimeState|null>(null);
   const [loadError, setLoadError] = useState(''), [actionError, setActionError] = useState('');
@@ -36,8 +39,8 @@ export function RuntimeSettings() {
     try {
       const result = await window.rayloom.studio(method, args) as RuntimeState; revision.current++;
       const confirmed = result?.ready && result.hardware && !result.changing && confirm(result) ? result : await refresh(true);
-      if (!confirmed?.ready || confirmed.changing) throw Error('Изменение отправлено. Дождитесь проверки устройств.');
-      if (!confirm(confirmed)) throw Error('Новое состояние не подтвердилось. Обновите состояние и повторите настройку.');
+      if (!confirmed?.ready || confirmed.changing) throw Error(t('runtime.changePending'));
+      if (!confirm(confirmed)) throw Error(t('runtime.changeUnconfirmed'));
       if (mounted.current) { setRuntime(confirmed); setLoadError(''); setNotice(success); }
     } catch (error) {
       if (mounted.current) setActionError(cleanError(error));
@@ -56,45 +59,45 @@ export function RuntimeSettings() {
   const saveStartup = (enabled:boolean) => void apply(
     enabled && granted ? 'runtime.elevate' : 'runtime.settings',
     enabled && granted ? {autoStart:true} : {settings:{autoStart:enabled}},
-    enabled ? 'Включаем автозапуск…' : 'Выключаем автозапуск…',
-    enabled ? 'Последняя сцена будет запускаться при входе в Windows.' : 'Автозапуск выключен. Текущая подсветка продолжает работать.',
+    enabled ? t('runtime.enabling') : t('runtime.disabling'),
+    enabled ? t('runtime.enabledNotice') : t('runtime.disabledNotice'),
     state => state.settings.autoStart === enabled && (!enabled || !granted || state.settings.elevatedStartup === true)
   );
-  const allowMemory = (remember:boolean) => void apply('runtime.elevate', {autoStart:remember}, 'Подтверждаем доступ к памяти…',
-    remember ? 'Доступ к памяти сохранён для следующих запусков.' : 'Доступ к памяти подтверждён для текущего запуска.',
+  const allowMemory = (remember:boolean) => void apply('runtime.elevate', {autoStart:remember}, t('runtime.memoryPending'),
+    remember ? t('runtime.memorySaved') : t('runtime.memoryGranted'),
     state => state.hardware?.elevated === true && (!remember || (state.settings.autoStart && state.settings.elevatedStartup === true))
   );
   return <Stack className="rayloom-runtime" gap="lg">
-    <div><Title order={2}>Фоновая работа</Title><Text c="dimmed" mt={6}>Настройте свет один раз. Сцена продолжит работать, когда вы закроете окно.</Text></div>
-    {(loadError || actionError) && <Alert color="red" title="Не удалось изменить настройку" role="alert"><Text size="sm">{actionError || loadError}</Text><Button mt="sm" variant="light" color="red" disabled={busy} leftSection={<RefreshCw size={15}/>} onClick={() => void refresh()}>Обновить состояние</Button></Alert>}
-    {pending && <Alert title={pending} icon={<Loader size={18}/>} role="status"><Text size="sm">Подтвердите запрос Windows, если он появится, и дождитесь завершения проверки.</Text></Alert>}
+    <div><Title order={2}>{t('runtime.title')}</Title><Text c="dimmed" mt={6}>{t('runtime.intro')}</Text></div>
+    {(loadError || actionError) && <Alert color="red" title={t('runtime.settingsFailed')} role="alert"><Text size="sm">{localizeError(actionError || loadError,t)}</Text><Button mt="sm" variant="light" color="red" disabled={busy} leftSection={<RefreshCw size={15}/>} onClick={() => void refresh()}>{t('runtime.refresh')}</Button></Alert>}
+    {pending && <Alert title={pending} icon={<Loader size={18}/>} role="status"><Text size="sm">{t('runtime.confirmWindows')}</Text></Alert>}
     {notice && !pending && <Alert color="green" icon={<CheckCircle2 size={18}/>} role="status">{notice}</Alert>}
-    {!runtime ? <Group role="status"><Loader size="sm"/><Text>Проверяем настройки…</Text></Group> : <>
+    {!runtime ? <Group role="status"><Loader size="sm"/><Text>{t('runtime.settingsLoading')}</Text></Group> : <>
       <Paper withBorder p="lg" radius="lg" className="rayloom-setting-card"><Cpu size={22}/><Stack gap={6}>
-        <Title order={3}>Работа после закрытия окна</Title><Text c="dimmed">Закрывайте редактор крестиком — свет и сценарии останутся включены.</Text>
-        <Text size="sm" c={runtime.error ? 'red' : ready ? 'ray' : 'dimmed'} role="status">{runtime.error ? 'Движку требуется внимание: ' + runtime.error : !ready ? 'Проверяем устройства и восстанавливаем сцену…' : 'Готово к фоновой работе'}</Text>
+        <Title order={3}>{t('runtime.afterClose')}</Title><Text c="dimmed">{t('runtime.closeHelp')}</Text>
+        <Text size="sm" c={runtime.error ? 'red' : ready ? 'ray' : 'dimmed'} role="status">{runtime.error ? (t('runtime.attention')+" ") + localizeError(runtime.error,t) : !ready ? t('runtime.restore') : t('runtime.ready')}</Text>
       </Stack></Paper>
       <Paper withBorder p="lg" radius="lg" className="rayloom-setting-card"><Power size={22}/><Stack gap="md">
-        <Group justify="space-between" align="flex-start"><div><Title order={3}>Автозапуск</Title><Text c="dimmed" mt={6}>{windows ? 'Последняя сцена включится при входе в Windows.' : 'Настройка автозапуска пока доступна только в Windows.'}</Text></div><Badge variant="light" color={approvalExpired ? 'yellow' : automatic ? 'ray' : 'gray'}>{approvalExpired ? 'Требуется подтверждение' : automatic ? 'Включён' : 'Выключен'}</Badge></Group>
-        <Switch checked={windows && automatic} disabled={disabled} onChange={event => saveStartup(event.currentTarget.checked)} label={windows ? 'Запускать подсветку вместе с Windows' : 'Запускать подсветку при входе в систему'}/>
-        {virtual && <Text c="dimmed" size="sm">Автозапуск недоступен в виртуальной студии.</Text>}
-        {windows && !virtual && automatic && !savedAccess && <Text c="dimmed" size="sm">Для подсветки оперативной памяти разрешите доступ ниже.</Text>}
+        <Group justify="space-between" align="flex-start"><div><Title order={3}>{t('runtime.startup')}</Title><Text c="dimmed" mt={6}>{windows ? t('runtime.startupHelp') : t('runtime.startupWindows')}</Text></div><Badge variant="light" color={approvalExpired ? 'yellow' : automatic ? 'ray' : 'gray'}>{approvalExpired ? t('runtime.approvalNeeded') : automatic ? t('runtime.on') : t('runtime.off')}</Badge></Group>
+        <Switch checked={windows && automatic} disabled={disabled} onChange={event => saveStartup(event.currentTarget.checked)} label={windows ? t('startup') : t('runtime.signIn')}/>
+        {virtual && <Text c="dimmed" size="sm">{t('runtime.virtualStartup')}</Text>}
+        {windows && !virtual && automatic && !savedAccess && <Text c="dimmed" size="sm">{t('runtime.memoryBelow')}</Text>}
       </Stack></Paper>
       <Paper withBorder p="lg" radius="lg" className="rayloom-setting-card"><MemoryStick size={22}/><Stack gap="md">
-        <div><Title order={3}>Подсветка оперативной памяти</Title><Text c="dimmed" mt={6}>{windows ? 'Однократное разрешение Windows для управления светом на модулях памяти.' : 'Мастер выдачи доступа пока доступен только в Windows.'}</Text></div>
-        <Text size="sm" c={granted ? 'ray' : 'dimmed'} role="status">{!windows ? 'Недоступно на этой платформе.' : virtual ? 'Проверка доступна с реальными устройствами.' : !accessKnown ? 'Проверяем доступ…' : granted ? 'Доступ разрешён' : 'Доступ пока не разрешён'}</Text>
+        <div><Title order={3}>{t('runtime.rgbMemory')}</Title><Text c="dimmed" mt={6}>{windows ? t('runtime.memoryHelp') : t('runtime.accessWindows')}</Text></div>
+        <Text size="sm" c={granted ? 'ray' : 'dimmed'} role="status">{!windows ? t('runtime.unsupported') : virtual ? t('runtime.realDevices') : !accessKnown ? t('runtime.accessChecking') : granted ? t('runtime.accessGranted') : t('runtime.accessDenied')}</Text>
         {windows && !virtual && <>
-          {!granted && !approvalExpired && <div><Button variant="light" disabled={disabled || !accessKnown} onClick={() => allowMemory(automatic)}>Разрешить доступ</Button><Text c="dimmed" size="sm" mt="sm">{automatic ? 'Разрешение сохранится для автозапуска.' : 'Автозапуск при этом не включается.'} Свет может ненадолго прерваться, затем сцена восстановится.</Text></div>}
-          {granted && !savedAccess && <div><Text c="dimmed" size="sm">{automatic ? 'Доступ есть в текущем запуске. Сохраните его для следующих входов в Windows.' : 'Включите автозапуск выше, чтобы сохранить доступ для следующих входов в Windows.'}</Text>{automatic && <Button mt="sm" variant="light" disabled={disabled} onClick={() => allowMemory(true)}>Сохранять доступ при входе</Button>}</div>}
-          {savedAccess && granted && !approvalExpired && <Text c="dimmed" size="sm">Доступ к памяти включён для текущего запуска.</Text>}
-          {approvalExpired && <div><Button variant="light" disabled={disabled || !accessKnown} onClick={() => allowMemory(true)}>Подтвердить автозапуск</Button><Text c="dimmed" size="sm" mt="sm">Подтвердите доступ к памяти для этой сборки Rayloom.</Text></div>}
+          {!granted && !approvalExpired && <div><Button variant="light" disabled={disabled || !accessKnown} onClick={() => allowMemory(automatic)}>{t('runtime.grant')}</Button><Text c="dimmed" size="sm" mt="sm">{automatic ? t('runtime.saveAtSignIn') : t('runtime.separateOptions')} {t('runtime.briefPause')}</Text></div>}
+          {granted && !savedAccess && <div><Text c="dimmed" size="sm">{automatic ? t('runtime.saveAccess') : t('runtime.enableForAccess')}</Text>{automatic && <Button mt="sm" variant="light" disabled={disabled} onClick={() => allowMemory(true)}>{t('runtime.keepAccess')}</Button>}</div>}
+          {savedAccess && granted && !approvalExpired && <Text c="dimmed" size="sm">{t('runtime.accessActive')}</Text>}
+          {approvalExpired && <div><Button variant="light" disabled={disabled || !accessKnown} onClick={() => allowMemory(true)}>{t('runtime.confirmStartup')}</Button><Text c="dimmed" size="sm" mt="sm">{t('runtime.confirmVersion')}</Text></div>}
         </>}
       </Stack></Paper>
-      <Accordion variant="separated" radius="lg"><Accordion.Item value="diagnostics"><Accordion.Control>Техническая диагностика</Accordion.Control><Accordion.Panel>
-        <dl className="rayloom-runtime-diagnostics"><div><dt>Процесс агента</dt><dd>{runtime.pid ?? '—'}</dd></div><div><dt>Память агента</dt><dd>{runtime.memory ? Math.round(runtime.memory.rss / 1024 / 1024) + ' МБ' : '—'}</dd></div><div><dt>Права ядра</dt><dd>{accessKnown ? granted ? 'Администратор' : 'Обычные' : 'Проверяются'}</dd></div><div><dt>Доступные шины</dt><dd>{runtime.hardware?.i2cBusCount ?? '—'}</dd></div><div><dt>HTML-вычислитель</dt><dd>{runtime.htmlRenderer ? 'Работает' : 'Не используется'}</dd></div></dl>
-        <Text size="sm" c="dimmed">Память нативного ядра учитывается отдельно. HTML-эффекты используют отдельный процесс, работающий после закрытия редактора. Права администратора сами по себе не гарантируют поддержку конкретного модуля памяти.</Text>
+      <Accordion variant="separated" radius="lg"><Accordion.Item value="diagnostics"><Accordion.Control>{t('runtime.diagnostics')}</Accordion.Control><Accordion.Panel>
+        <dl className="rayloom-runtime-diagnostics"><div><dt>{t('runtime.owner')}</dt><dd>{runtime.pid ?? '—'}</dd></div><div><dt>{t('runtime.agentMemory')}</dt><dd>{runtime.memory ? Math.round(runtime.memory.rss / 1024 / 1024) + (" "+t('runtime.megabytes')) : '—'}</dd></div><div><dt>{t('runtime.privileges')}</dt><dd>{accessKnown ? granted ? t('runtime.admin') : t('runtime.standard') : t('runtime.lookingUp')}</dd></div><div><dt>{t('runtime.buses')}</dt><dd>{runtime.hardware?.i2cBusCount ?? '—'}</dd></div><div><dt>{t('runtime.htmlRuntime')}</dt><dd>{runtime.htmlRenderer ? t('runtime.running') : t('runtime.notUsed')}</dd></div></dl>
+        <Text size="sm" c="dimmed">{t('runtime.diagnosticHelp')}</Text>
       </Accordion.Panel></Accordion.Item></Accordion>
-      <div><Button variant="subtle" color="gray" disabled={busy} loading={quitting} onClick={() => void quit()}>Полностью завершить Rayloom</Button></div>
+      <div><Button variant="subtle" color="gray" disabled={busy} loading={quitting} onClick={() => void quit()}>{t('runtime.quit')}</Button></div>
     </>}
   </Stack>;
 }

@@ -10,9 +10,17 @@ Open **Settings → Updates**. Rayloom checks published stable releases on GitHu
 
 Windows Setup keeps the current and previous application versions in separate version directories. It checks the package manifest before switching versions. Profile files, scene layouts and diagnostic logs live outside the version directories. An interrupted download can be retried without stopping the editor or engine.
 
+## Transfer settings to another Windows installation
+
+1. Save your changes. Open **Settings → Transfer settings → Export settings** and choose a shared drive or a USB drive.
+2. On the other Windows installation, run Setup, select **Import settings folder** and choose the full `Rayloom-profile-…` folder created by Rayloom.
+3. On first launch, choose whether Rayloom should start with Windows. If you use RGB memory, approve access on that Windows installation.
+
+The export includes saved layouts, scenes, LED templates and calibrations, remembered devices, localization and plugin settings. It omits caches, logs, Windows permissions and runtime credentials. The import option is offered during a fresh installation with an empty destination profile.
+
 ## Migrate a portable profile or roll back
 
-Fully exit the editor and its background engine. On the first installation, pass an absolute path to migrate a separate portable profile. Use `/ROLLBACK` with Setup to restore the previous installed version.
+Fully exit the editor and its background engine before migrating a live portable profile. On the first installation, you can also pass an absolute path to a profile folder. Use `/ROLLBACK` with Setup to restore the previous installed version.
 
 ```powershell
 Start-Process -FilePath .\Rayloom-Setup-X.Y.Z.exe -ArgumentList '/PROFILE="C:\Path to old profile"'

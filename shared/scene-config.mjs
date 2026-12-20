@@ -22,6 +22,11 @@ export function normalizeSceneConfig(input={},previous={}){
   }
  }
  if(typeof value.group!=='string'||!value.group.trim()||value.group.length>300)throw Error('Выберите группу устройств.');
+ if(input.deviceKeys===undefined)delete value.deviceKeys;
+ else{
+  if(!Array.isArray(input.deviceKeys)||input.deviceKeys.length>128||input.deviceKeys.some(key=>typeof key!=='string'||!key||key.length>1000))throw Error('Invalid scene device selection.');
+  value.deviceKeys=[...new Set(input.deviceKeys)].sort();
+ }
  if(!['xy','xz','yz'].includes(value.projection))value.projection='xy';
  value.gameReactive=value.gameReactive===true;
  if(value.effectParameters!==undefined)value.effectParameters=normalizeEffectParameterMap(value.effectParameters);

@@ -16,10 +16,11 @@ const options=kind==='--sensor-host'
   ? ['/target:exe','/platform:x64','/reference:System.Web.Extensions.dll']
   : kind==='--sensor-adapter'
     ? ['/target:library','/platform:x64','/reference:'+path.resolve(path.dirname(output),'LibreHardwareMonitorLib.dll')]
-    : ['/target:winexe','/reference:System.Windows.Forms.dll','/win32icon:public/brand/rayloom.ico',
-       ...(kind==='--uninstall-dialog'?['/reference:System.Drawing.dll']:[])];
+    : ['/target:winexe','/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll',
+       '/reference:System.Web.Extensions.dll','/win32icon:public/brand/rayloom.ico'];
 execFileSync(compiler,[
   '/nologo','/optimize+','/deterministic+',`/pathmap:${mappedRoot}=/_/Rayloom`,
   '/codepage:65001',...options,
   '/out:'+path.relative(root,output),path.relative(root,source),
+  ...(!kind||kind==='--uninstall-dialog'?['desktop/NativeLocale.cs']:[]),
 ],{cwd:root,windowsHide:true,stdio:'inherit'});

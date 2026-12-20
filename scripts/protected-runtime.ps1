@@ -223,16 +223,12 @@ function Publish-RayloomProtectedPackage([string]$Source, $Release, [string]$Tas
 
 function Get-RayloomProtectedTaskAction([string]$Package, [string]$SourceManifest, [string]$DataDir) {
     $appRoot = Join-Path $Package 'app'
-    $runner = Join-Path $appRoot 'scripts\run-protected-agent.ps1'
-    $literalPaths = foreach ($value in @($runner,$SourceManifest,$DataDir)) {
-        if ($value -match '["\r\n]' -or -not [IO.Path]::IsPathRooted($value)) { throw 'Invalid Rayloom startup paths.' }
-        "'" + $value.Replace("'","''") + "'"
+    foreach ($value in @($SourceManifest,$DataDir)) {
+        if ($value -notmatch '^[A-Za-z]:[\\/]' -or $value -match '["\x00-\x1f]') { throw 'Invalid Rayloom startup paths.' }
     }
-    $command = '& { param($runner,$manifest,$profile) & $runner -SourceManifest $manifest -DataDir $profile } ' + ($literalPaths -join ' ')
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     return [pscustomobject]@{
-        Execute = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::System)) 'WindowsPowerShell\v1.0\powershell.exe'
-        Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $encoded
+        Execute = Join-Path $appRoot 'runtime\Rayloom-Agent.exe'
+        Arguments = '--silent --data "' + $DataDir + '" --protected-startup "' + $SourceManifest + '"'
         WorkingDirectory = $appRoot
     }
 }

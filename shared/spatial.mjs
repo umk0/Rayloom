@@ -12,11 +12,15 @@ export function transform(p,pose){
  }
  return {...p,x:x+(pose.x??0),y:y+(pose.y??0),z:z+(pose.z??0)};
 }
-export function generatePoints(kind,count,{columns=8,spacing=10,radius=50,start=0,reverse=false,serpentine=true}={}){
+export function generatePoints(kind,count,{columns=8,spacing=10,radius=50,start=0,reverse=false,serpentine=true,startAngle}={}){
  if(!Number.isInteger(count)||count<1||count>4096)throw Error('LED count must be 1..4096');
  columns=Math.max(1,Math.min(128,Math.round(columns)));
  return Array.from({length:count},(_,i)=>{const n=reverse?count-1-i:i;let x=n*spacing,y=0,z=0;
-  if(kind==='ring'){const a=n/count*Math.PI*2-Math.PI/2;x=Math.cos(a)*radius;y=Math.sin(a)*radius;}
+  if(kind==='ring'){
+   const a=startAngle===undefined?n/count*Math.PI*2-Math.PI/2:
+    (startAngle%360-90)*Math.PI/180+(reverse?-i:i)/count*Math.PI*2;
+   x=Math.cos(a)*radius;y=Math.sin(a)*radius;
+  }
   if(kind==='grid'){const row=Math.floor(n/columns);x=(serpentine&&row%2?columns-1-n%columns:n%columns)*spacing;y=row*spacing;}
   return {led:start+i,x,y,z};
  });
@@ -29,18 +33,20 @@ export function pointsFromZone(zone){
  for(let i=0;i<zone.ledCount;i++)if(!seen.has(i))points.push({led:(zone.startIndex??0)+i,x:m?.width?i*10:i*10,y:m?.height?m.height*19+19:0,z:0});
  return points.sort((a,b)=>a.led-b.led);
 }
+/** @param {any[]} devices @param {import('../src/studio-types.ts').Layout} [old] */
 export function discoverLayout(devices,old={version:1,components:[],groups:[{id:'all',name:'Всё пространство',members:[]}],scenes:[]}){
  const layout=structuredClone(old);let added=0;
  for(const d of devices.filter(d=>d.serial!=='VISUAL_MAP_VISUAL_CONTROLLER_SERIAL'))for(const z of d.zones??[]){
   const id=deviceKey(d)+'/zone/'+z.index;
   if(layout.components.some(c=>c.id===id))continue;
-  layout.components.push({id,device:identity(d),deviceKey:deviceKey(d),zone:z.index,name:d.name+(d.zones.length>1?' · '+z.name:''),source:z.matrix?.width?'OpenRGB native matrix':'OpenRGB LED order',points:pointsFromZone(z),pose:{x:(layout.components.length%3)*900,y:Math.floor(layout.components.length/3)*220,z:0,rx:0,ry:0,rz:0,scale:1},enabled:true});added++;
+  layout.components.push({id,device:identity(d),deviceKey:deviceKey(d),zone:z.index,name:d.name+(d.zones.length>1?' · '+z.name:''),source:z.matrix?.width?'OpenRGB native matrix':'OpenRGB LED order',points:nollieProbeOnly(d)?[]:pointsFromZone(z),pose:{x:(layout.components.length%3)*900,y:Math.floor(layout.components.length/3)*220,z:0,rx:0,ry:0,rz:0,scale:1},enabled:true});added++;
  }
  return {layout,added};
 }
-export function worldPoints(layout,groupId='all'){
+export function worldPoints(layout,groupId='all',deviceKeys){
  const group=layout.groups.find(g=>g.id===groupId);const members=groupId==='all'?null:new Set(group?.members??[]);
- return layout.components.filter(c=>c.enabled&&(!members||members.has(c.id))).flatMap(c=>c.points.map(p=>({...transform(p,c.pose),component:c.id,componentName:c.name,deviceKey:c.deviceKey,device:c.device,calibration:normalizeCalibration(c.calibration)})));
+ const devices=deviceKeys===undefined?null:new Set(deviceKeys);
+ return layout.components.filter(c=>c.enabled&&(!members||members.has(c.id))&&(!devices||devices.has(c.deviceKey))).flatMap(c=>c.points.map(p=>({...transform(p,c.pose),component:c.id,componentName:c.name,deviceKey:c.deviceKey,device:c.device,calibration:normalizeCalibration(c.calibration)})));
 }
 export function validateLayout(v){
  if(v?.version!==1||!Array.isArray(v.components)||v.components.length>128||!Array.isArray(v.groups)||v.groups.length>64)throw Error('Invalid layout');
@@ -62,3 +68,5 @@ export function validateLayout(v){
 }
 export function hsv(h,s=1,v=1){h=((h%1)+1)%1;const i=Math.floor(h*6),f=h*6-i,p=v*(1-s),q=v*(1-f*s),t=v*(1-(1-f)*s);const [r,g,b]=[[v,t,p],[q,v,p],[p,v,t],[p,q,v],[t,p,v],[v,p,q]][i%6];return Math.round(r*255)|(Math.round(g*255)<<8)|(Math.round(b*255)<<16);}
 export function scaleColor(c,b){return Math.round((c&255)*b)|(Math.round(((c>>8)&255)*b)<<8)|(Math.round(((c>>16)&255)*b)<<16);}
+// The Nollie 8 exposes its channel address capacity before physical LEDs are mapped.
+const nollieProbeOnly=d=>/^nollie\s*8(?:ch|[^a-z0-9]|$)/i.test(d.name) && /^nollie$/i.test(d.vendor);
